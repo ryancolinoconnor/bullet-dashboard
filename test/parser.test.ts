@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-	appendUnderDay,
 	extractTags,
+	marker,
+	prependChuk,
+	stripMarkers,
 	filterChuks,
 	headingDate,
 	inlineDate,
@@ -163,20 +165,72 @@ describe("sort and filter", () => {
 	});
 });
 
-describe("appendUnderDay", () => {
-	it("creates the heading in an empty file", () => {
-		expect(appendUnderDay("", "2026-12-16", "hello")).toBe("## 2026-12-16\n- hello\n");
+describe("chuk marker (quick add)", () => {
+	const at = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo - 1, d, h, mi).getTime();
+
+	it("marker formats local time", () => {
+		expect(marker(new Date(2026, 11, 16, 9, 5))).toBe("<!-- chuk:2026-12-16T09:05 -->");
 	});
-	it("appends a new heading at the end", () => {
-		expect(appendUnderDay("# Chuk\n\n## 2026-12-15\n- old\n", "2026-12-16", "new")).toBe(
-			"# Chuk\n\n## 2026-12-15\n- old\n\n## 2026-12-16\n- new\n",
-		);
+
+	it("marker date wins over heading, inline and mtime; marker is stripped from text", () => {
+		const md = [
+			"## 2026-12-01",
+			"- under heading <!-- chuk:2026-12-16T13:45 --> #idea",
+			"- 📅 2027-01-01 <!-- chuk:2026-12-15T08:00 -->",
+			"- plain under heading",
+		].join("\n");
+		const cs = parseChuks(md, "Chuk.md", MTIME);
+		expect(cs.map((c) => [c.dateSource, c.date])).toEqual([
+			["marker", at(2026, 12, 16, 13, 45)],
+			["marker", at(2026, 12, 15, 8, 0)],
+			["heading", day(2026, 12, 1)],
+		]);
+		expect(cs[0].text).toBe("under heading #idea");
+		expect(cs[0].tags).toEqual(["idea"]);
+		expect(cs[1].text).toBe("📅 2027-01-01");
+		expect(cs[0].rawLine).toContain("<!-- chuk:");
 	});
-	it("appends inside an existing section before the next heading", () => {
-		const src = "## 2026-12-16\n- a\n- b\n\n## 2026-12-15\n- old\n";
-		expect(appendUnderDay(src, "2026-12-16", "c")).toBe("## 2026-12-16\n- a\n- b\n- c\n\n## 2026-12-15\n- old\n");
+
+	it("invalid marker falls back", () => {
+		const [c] = parseChuks("- x <!-- chuk:2026-13-01T10:00 -->", "x.md", MTIME);
+		expect(c.dateSource).toBe("mtime");
 	});
-	it("multi-line text becomes an indented bullet", () => {
-		expect(appendUnderDay("## 2026-12-16\n- a\n", "2026-12-16", "x\ny")).toBe("## 2026-12-16\n- a\n- x\n  y\n");
+
+	it("stripMarkers removes every marker", () => {
+		expect(stripMarkers("a <!-- chuk:2026-12-16T13:45 -->\nb<!--chuk:2026-12-16T13:46-->")).toBe("a\nb");
+	});
+
+	it("same-minute quick adds: the top one is newest", () => {
+		const md = ["- second <!-- chuk:2026-12-16T13:45 -->", "- first <!-- chuk:2026-12-16T13:45 -->"].join("\n");
+		expect(sortChuks(parseChuks(md, "x.md", MTIME)).map((c) => c.text)).toEqual(["second", "first"]);
+	});
+});
+
+describe("prependChuk", () => {
+	const S = "<!-- chuk:2026-12-16T13:45 -->";
+	it("empty file: just the bullet, no headings", () => {
+		expect(prependChuk("", "hello", S)).toBe(`- hello ${S}\n`);
+	});
+	it("file with only a title: bullet after it", () => {
+		expect(prependChuk("# Chuk\n\n", "hello", S)).toBe(`# Chuk\n\n- hello ${S}\n`);
+	});
+	it("inserts as the first list item, newest first, flat", () => {
+		const src = "# Chuk\n\n- older\n  - child\n- oldest\n";
+		expect(prependChuk(src, "new", S)).toBe(`# Chuk\n\n- new ${S}\n- older\n  - child\n- oldest\n`);
+	});
+	it("never writes a date heading", () => {
+		const out = prependChuk("- a\n", "b", S);
+		expect(out).not.toMatch(/^#/m);
+	});
+	it("skips frontmatter and code blocks when finding the first list item", () => {
+		const src = "---\nx: 1\n---\n```\n- code\n```\n- real\n";
+		expect(prependChuk(src, "new", S)).toBe(`---\nx: 1\n---\n\`\`\`\n- code\n\`\`\`\n- new ${S}\n- real\n`);
+	});
+	it("multi-line text: marker on the first line, rest indented, round-trips", () => {
+		const out = prependChuk("- a\n", "x\ny", S);
+		expect(out).toBe(`- x ${S}\n  y\n- a\n`);
+		const cs = sortChuks(parseChuks(out, "Chuk.md", MTIME));
+		expect(cs[0].text).toBe("x\ny");
+		expect(cs[0].dateSource).toBe("marker");
 	});
 });

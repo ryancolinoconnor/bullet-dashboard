@@ -1,7 +1,31 @@
 // Pure parsing helpers for Chuk. No Obsidian or Node imports so it runs
 // anywhere (desktop, mobile, unit tests).
 
-export type DateSource = "heading" | "inline" | "mtime";
+export type DateSource = "marker" | "heading" | "inline" | "mtime";
+
+/** Quick-add timestamp marker: <!-- chuk:2026-12-16T13:45 --> */
+const MARKER_RE = /[ \t]*<!--\s*chuk:(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})\s*-->/;
+const MARKER_RE_G = new RegExp(MARKER_RE.source, "g");
+
+/** Local epoch ms of the first chuk marker in the text, or null. */
+export function markerDate(text: string): number | null {
+	const m = text.match(MARKER_RE);
+	if (!m) return null;
+	const [y, mo, d, h, mi] = m.slice(1).map(Number);
+	if (validYMD(y, mo, d) === null || h > 23 || mi > 59) return null;
+	return new Date(y, mo - 1, d, h, mi).getTime();
+}
+
+/** Remove chuk markers so cards don't show them. */
+export function stripMarkers(text: string): string {
+	return text.replace(MARKER_RE_G, "");
+}
+
+/** Format a local time as the marker comment. */
+export function marker(d: Date): string {
+	const p = (n: number) => String(n).padStart(2, "0");
+	return `<!-- chuk:${ymd(d)}T${p(d.getHours())}:${p(d.getMinutes())} -->`;
+}
 
 export interface Chuk {
 	/** Vault path of the source file. */
@@ -283,13 +307,18 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 		const children = dedent(lines.slice(start + 1, end + 1));
 		// Trim trailing blank child lines.
 		while (children.length && children[children.length - 1].trim() === "") children.pop();
-		const text = [first, ...children].join("\n");
+		const rawText = [first, ...children].join("\n");
+		const md = markerDate(rawText);
+		const text = stripMarkers(rawText);
 
 		let date: number;
 		let dateSource: DateSource;
-		const hd = currentHeadingDate();
-		const id = hd === null ? inlineDate(text) : null;
-		if (hd !== null) {
+		const hd = md === null ? currentHeadingDate() : null;
+		const id = md === null && hd === null ? inlineDate(text) : null;
+		if (md !== null) {
+			date = md;
+			dateSource = "marker";
+		} else if (hd !== null) {
 			date = hd;
 			dateSource = "heading";
 		} else if (id !== null) {
@@ -316,11 +345,17 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 	return chuks;
 }
 
-/** Newest first: date desc, then later lines first (newer bullets are appended below). */
+/**
+ * Newest first by date. Ties within a file: quick-add (marker) chuks are prepended,
+ * so the earlier line is newer; other bullets are usually appended, so the later line is newer.
+ */
 export function sortChuks(chuks: Chuk[]): Chuk[] {
-	return [...chuks].sort(
-		(a, b) => b.date - a.date || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || b.line - a.line,
-	);
+	return [...chuks].sort((a, b) => {
+		if (b.date !== a.date) return b.date - a.date;
+		if (a.path !== b.path) return a.path < b.path ? -1 : 1;
+		if (a.dateSource === "marker" && b.dateSource === "marker") return a.line - b.line;
+		return b.line - a.line;
+	});
 }
 
 export interface Filter {
@@ -370,45 +405,30 @@ export function toBullet(text: string): string {
 }
 
 /**
- * Append a bullet under "## <day>" (creating the heading at the end of the file if needed).
- * The bullet goes at the end of that heading's section, before the next heading.
+ * Insert `- text <!-- chuk:... -->` as the first top-level list item of the file
+ * (flat list, newest first). Never writes headings. If the file has no list yet,
+ * the bullet goes at the end of the file.
  */
-export function appendUnderDay(content: string, day: string, text: string): string {
-	const bullet = toBullet(text);
+export function prependChuk(content: string, text: string, stamp: string): string {
+	const bulletLines = toBullet(text).split("\n");
+	bulletLines[0] = bulletLines[0].replace(/\s+$/, "") + " " + stamp;
 	const lines = content.replace(/\r\n?/g, "\n").split("\n");
+	let i = 0;
+	if (lines[0] === "---") {
+		const close = lines.indexOf("---", 1);
+		if (close > 0) i = close + 1;
+	}
 	let inFence = false;
-	let headingIdx = -1;
-	let nextHeading = lines.length;
-	for (let i = 0; i < lines.length; i++) {
+	for (; i < lines.length; i++) {
 		const l = lines[i];
-		if (FENCE_RE.test(l)) inFence = !inFence;
-		if (inFence) continue;
-		const h = l.match(HEADING_RE);
-		if (!h) continue;
-		if (headingIdx === -1) {
-			if (h[1].length === 2 && h[2].trim() === day) headingIdx = i;
-		} else if (h[1].length <= 2) {
-			nextHeading = i;
-			break;
+		if (FENCE_RE.test(l)) {
+			inFence = !inFence;
+			continue;
+		}
+		if (!inFence && LIST_RE.test(l)) {
+			return [...lines.slice(0, i), ...bulletLines, ...lines.slice(i)].join("\n");
 		}
 	}
-	if (headingIdx === -1) {
-		let body = content.replace(/\s+$/, "");
-		const sep = body.length ? "\n\n" : "";
-		return body + sep + `## ${day}\n` + bullet + "\n";
-	}
-	// Insert after the last non-blank line of the section.
-	let insertAt = nextHeading;
-	while (insertAt - 1 > headingIdx && lines[insertAt - 1].trim() === "") insertAt--;
-	const before = lines.slice(0, insertAt);
-	const after = lines.slice(insertAt);
-	const out = [...before, ...bullet.split("\n")];
-	if (after.length && after.some((l) => l.trim() !== "")) {
-		out.push("");
-		while (after.length && after[0].trim() === "") after.shift();
-		out.push(...after);
-	} else {
-		out.push("");
-	}
-	return out.join("\n");
+	const body = content.replace(/\s+$/, "");
+	return (body.length ? body + "\n\n" : "") + bulletLines.join("\n") + "\n";
 }

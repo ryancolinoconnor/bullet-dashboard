@@ -18,7 +18,7 @@ import {
 	TFolder,
 	WorkspaceLeaf,
 } from "obsidian";
-import { appendUnderDay, Chuk, filterChuks, parseChuks, sortChuks, toggleTaskLine, ymd } from "./parser";
+import { Chuk, filterChuks, marker, parseChuks, prependChuk, sortChuks, toggleTaskLine } from "./parser";
 
 export const VIEW_TYPE_CHUK = "chuk-feed";
 
@@ -166,8 +166,8 @@ export default class ChukPlugin extends Plugin {
 	async addChuk(text: string): Promise<boolean> {
 		if (!text.trim()) return false;
 		const file = await this.ensureNote();
-		const today = ymd(new Date());
-		await this.app.vault.process(file, (data) => appendUnderDay(data, today, text));
+		const stamp = marker(new Date());
+		await this.app.vault.process(file, (data) => prependChuk(data, text, stamp));
 		return true;
 	}
 
@@ -483,7 +483,11 @@ class ChukView extends ItemView {
 		right.createSpan({
 			cls: "chuk-date",
 			text: shortDate(c.date),
-			attr: { title: moment(c.date).format("YYYY-MM-DD") + (c.dateSource === "mtime" ? " (file modified)" : "") },
+			attr: {
+				title:
+					moment(c.date).format(c.dateSource === "marker" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD") +
+					(c.dateSource === "mtime" ? " (file modified)" : ""),
+			},
 		});
 
 		card.addEventListener("click", (e) => {
@@ -564,7 +568,7 @@ class ChukSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Chuk note")
-			.setDesc("Quick add writes here under today's heading. Also the source in single-note mode. Created if missing.")
+			.setDesc("Quick add puts new bullets at the top of this note's list. Also the source in single-note mode. Created if missing.")
 			.addText((t) =>
 				t.setPlaceholder("Chuk.md").setValue(s.notePath).onChange(async (v) => {
 					s.notePath = v;
