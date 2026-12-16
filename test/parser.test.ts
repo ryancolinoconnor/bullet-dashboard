@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+import {
+	appendUnderDay,
+	extractTags,
+	filterChuks,
+	headingDate,
+	inlineDate,
+	parseChuks,
+	sortChuks,
+	toggleTaskLine,
+} from "../src/parser";
+
+const MTIME = new Date(2026, 0, 1, 12).getTime();
+const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime();
+
+describe("parseChuks: items and nesting", () => {
+	it("treats each top-level bullet as one chuk, children belong to parent", () => {
+		const md = [
+			"- first",
+			"  - child a",
+			"    - grandchild",
+			"  continuation",
+			"* second",
+			"+ third",
+			"1. fourth",
+			"2) fifth",
+		].join("\n");
+		const cs = parseChuks(md, "Chuk.md", MTIME);
+		expect(cs.map((c) => c.line)).toEqual([0, 4, 5, 6, 7]);
+		expect(cs[0].endLine).toBe(3);
+		expect(cs[0].text).toBe("first\n- child a\n  - grandchild\ncontinuation");
+		expect(cs[1].text).toBe("second");
+		expect(cs[3].text).toBe("fourth");
+	});
+
+	it("keeps children across blank lines only when indented", () => {
+		const md = ["- a", "", "  still a", "", "- b", "", "paragraph", "- c"].join("\n");
+		const cs = parseChuks(md, "x.md", MTIME);
+		expect(cs.map((c) => c.text)).toEqual(["a\n\nstill a", "b", "c"]);
+	});
+
+	it("absorbs lazy continuation lines but not headings", () => {
+		const md = ["- a", "lazy", "# Head", "- b"].join("\n");
+		const cs = parseChuks(md, "x.md", MTIME);
+		expect(cs.map((c) => c.text)).toEqual(["a\nlazy", "b"]);
+	});
+
+	it("an indented bullet with no top-level parent is not a chuk", () => {
+		const md = ["  - indented orphan", "- top"].join("\n");
+		const cs = parseChuks(md, "x.md", MTIME);
+		expect(cs.map((c) => c.text)).toEqual(["top"]);
+	});
+
+	it("skips frontmatter", () => {
+		const md = ["---", "tags: [x]", "- not a bullet", "---", "- real"].join("\n");
+		const cs = parseChuks(md, "x.md", MTIME);
+		expect(cs.map((c) => c.text)).toEqual(["real"]);
+	});
+});
+
+describe("tasks", () => {
+	it("parses open and done tasks and strips the box", () => {
+		const md = ["- [ ] open #todo", "- [x] done", "- [X] Done", "- [/] doing", "- not a task"].join("\n");
+		const cs = parseChuks(md, "x.md", MTIME);
+		expect(cs.map((c) => c.task?.checked)).toEqual([false, true, true, true, undefined]);
+		expect(cs[0].text).toBe("open #todo");
+		expect(cs[4].task).toBeNull();
+	});
+
+	it("toggleTaskLine flips the box and preserves the rest", () => {
+		expect(toggleTaskLine("- [ ] buy milk")).toBe("- [x] buy milk");
+		expect(toggleTaskLine("- [x] buy milk")).toBe("- [ ] buy milk");
+		expect(toggleTaskLine("1. [ ] one")).toBe("1. [x] one");
+		expect(toggleTaskLine("- plain")).toBeNull();
+	});
+});
+
+describe("tags", () => {
+	it("extracts simple and nested tags, dedupes", () => {
+		expect(extractTags("idea #work and #a/b/c plus #Work again")).toEqual(["work", "a/b/c"]);
+	});
+	it("ignores numbers, headings-like '# ', urls fragments and inline code", () => {
+		expect(extractTags("issue #123 `#notatag` see http://x.com/#frag # not")).toEqual([]);
+	});
+	it("ignores tags inside fenced code in a chuk", () => {
+		const md = ["- snippet #real", "  ```", "  #fake", "  ```", "  after #also"].join("\n");
+		const [c] = parseChuks(md, "x.md", MTIME);
+		expect(c.tags).toEqual(["real", "also"]);
+		expect(c.endLine).toBe(4);
+	});
+	it("headings are not chuks and their #s are not tags", () => {
+		const md = ["## Ideas #nope", "- yes #ok"].join("\n");
+		const cs = parseChuks(md, "x.md", MTIME);
+		expect(cs).toHaveLength(1);
+		expect(cs[0].tags).toEqual(["ok"]);
+	});
+});
+
+describe("code blocks", () => {
+	it("bullets inside top-level fenced code are not chuks", () => {
+		const md = ["```", "- not me", "# not heading", "```", "~~~md", "- nor me", "~~~", "- me"].join("\n");
+		const cs = parseChuks(md, "x.md", MTIME);
+		expect(cs.map((c) => c.text)).toEqual(["me"]);
+	});
+});
+
+describe("dates", () => {
+	it("uses the nearest preceding date heading", () => {
+		const md = [
+			"- before any heading",
+			"## 2026-12-15",
+			"- on the 15th",
+			"## 2026-12-16",
+			"- on the 16th 2020-01-01",
+			"### Work",
+			"- under a sub heading inherits 16th",
+			"## Someday",
+			"- no date 📅 2027-02-03",
+			"- nothing",
+		].join("\n");
+		const cs = parseChuks(md, "x.md", MTIME);
+		expect(cs.map((c) => [c.dateSource, c.date])).toEqual([
+			["mtime", MTIME],
+			["heading", day(2026, 12, 15)],
+			["heading", day(2026, 12, 16)],
+			["heading", day(2026, 12, 16)],
+			["inline", day(2027, 2, 3)],
+			["mtime", MTIME],
+		]);
+	});
+	it("headingDate accepts date-ish headings only", () => {
+		expect(headingDate("2026-12-16")).toBe(day(2026, 12, 16));
+		expect(headingDate("[[2026-12-16]]")).toBe(day(2026, 12, 16));
+		expect(headingDate("Wednesday, December 16, 2026")).toBe(day(2026, 12, 16));
+		expect(headingDate("16 Dec 2026")).toBe(day(2026, 12, 16));
+		expect(headingDate("Meeting notes from 2026-12-16 with the team")).toBeNull();
+		expect(headingDate("2026-13-40")).toBeNull();
+		expect(headingDate("Ideas")).toBeNull();
+	});
+	it("inlineDate prefers 📅", () => {
+		expect(inlineDate("x 2026-01-02 📅 2026-03-04")).toBe(day(2026, 3, 4));
+		expect(inlineDate("x 2026-01-02")).toBe(day(2026, 1, 2));
+		expect(inlineDate("#2026-01-02")).toBeNull();
+	});
+});
+
+describe("sort and filter", () => {
+	const md = [
+		"## 2026-12-15",
+		"- old #a",
+		"## 2026-12-16",
+		"- new one #a/b #c",
+		"- new two #c",
+	].join("\n");
+	const cs = sortChuks(parseChuks(md, "x.md", MTIME));
+	it("sorts newest first, later lines first within a day", () => {
+		expect(cs.map((c) => c.text.split(" ")[0] + c.text.split(" ")[1])).toEqual(["newtwo", "newone", "old#a"]);
+	});
+	it("filters by text and AND tags (parent tag matches nested)", () => {
+		expect(filterChuks(cs, { query: "", tags: ["a"] })).toHaveLength(2);
+		expect(filterChuks(cs, { query: "", tags: ["a", "c"] })).toHaveLength(1);
+		expect(filterChuks(cs, { query: "TWO", tags: [] })).toHaveLength(1);
+	});
+});
+
+describe("appendUnderDay", () => {
+	it("creates the heading in an empty file", () => {
+		expect(appendUnderDay("", "2026-12-16", "hello")).toBe("## 2026-12-16\n- hello\n");
+	});
+	it("appends a new heading at the end", () => {
+		expect(appendUnderDay("# Chuk\n\n## 2026-12-15\n- old\n", "2026-12-16", "new")).toBe(
+			"# Chuk\n\n## 2026-12-15\n- old\n\n## 2026-12-16\n- new\n",
+		);
+	});
+	it("appends inside an existing section before the next heading", () => {
+		const src = "## 2026-12-16\n- a\n- b\n\n## 2026-12-15\n- old\n";
+		expect(appendUnderDay(src, "2026-12-16", "c")).toBe("## 2026-12-16\n- a\n- b\n- c\n\n## 2026-12-15\n- old\n");
+	});
+	it("multi-line text becomes an indented bullet", () => {
+		expect(appendUnderDay("## 2026-12-16\n- a\n", "2026-12-16", "x\ny")).toBe("## 2026-12-16\n- a\n- x\n  y\n");
+	});
+});

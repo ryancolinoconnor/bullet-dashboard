@@ -1,0 +1,297 @@
+/* Chuk: small cards, theme-aware via Obsidian CSS variables. */
+
+.chuk-view {
+	padding: 0 !important;
+	display: flex;
+	flex-direction: column;
+	--chuk-radius: 12px;
+	--chuk-gap: 6px;
+}
+
+.chuk-top {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	padding: 10px 10px 6px;
+	background: var(--background-secondary);
+	border-bottom: 1px solid var(--background-modifier-border);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+/* Quick add */
+.chuk-add {
+	display: flex;
+	align-items: flex-end;
+	gap: 4px;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--chuk-radius);
+	padding: 4px 4px 4px 10px;
+	transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.chuk-add:focus-within {
+	border-color: var(--interactive-accent);
+	box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), 0.18);
+}
+.chuk-add-input {
+	flex: 1;
+	resize: none;
+	border: none !important;
+	box-shadow: none !important;
+	background: transparent !important;
+	padding: 4px 0 !important;
+	min-height: 0;
+	font-size: var(--font-ui-small);
+	line-height: 1.4;
+	color: var(--text-normal);
+}
+.chuk-icon-btn {
+	flex: none;
+	width: 26px;
+	height: 26px;
+	padding: 0 !important;
+	border-radius: 50% !important;
+	background: var(--interactive-accent) !important;
+	color: var(--text-on-accent) !important;
+	box-shadow: none !important;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+}
+.chuk-icon-btn:hover {
+	background: var(--interactive-accent-hover) !important;
+}
+.chuk-icon-btn svg {
+	width: 14px;
+	height: 14px;
+}
+
+/* Search */
+.chuk-search {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.chuk-search-icon {
+	position: absolute;
+	left: 8px;
+	display: inline-flex;
+	color: var(--text-faint);
+	pointer-events: none;
+}
+.chuk-search-icon svg {
+	width: 13px;
+	height: 13px;
+}
+.chuk-search-input {
+	width: 100%;
+	height: 26px;
+	padding-left: 26px !important;
+	border-radius: 999px !important;
+	font-size: var(--font-ui-smaller);
+	background: var(--background-primary) !important;
+}
+
+/* Tag filter bar */
+.chuk-tagbar {
+	display: flex;
+	gap: 4px;
+	overflow-x: auto;
+	scrollbar-width: none;
+	padding-bottom: 2px;
+}
+.chuk-tagbar::-webkit-scrollbar {
+	display: none;
+}
+.chuk-tagbar.is-empty {
+	display: none;
+}
+.chuk-chip {
+	flex: none;
+	height: 22px !important;
+	padding: 0 8px !important;
+	border-radius: 999px !important;
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium, 500);
+	background: var(--background-modifier-hover) !important;
+	color: var(--text-muted) !important;
+	box-shadow: none !important;
+	border: 1px solid transparent !important;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	cursor: pointer;
+}
+.chuk-chip:hover {
+	color: var(--text-normal) !important;
+}
+.chuk-chip.is-active {
+	background: hsla(var(--interactive-accent-hsl), 0.16) !important;
+	color: var(--text-accent) !important;
+	border-color: hsla(var(--interactive-accent-hsl), 0.45) !important;
+}
+.chuk-chip-count {
+	font-size: 0.85em;
+	opacity: 0.6;
+}
+.chuk-chip-clear svg {
+	width: 12px;
+	height: 12px;
+}
+
+/* Feed */
+.chuk-list {
+	padding: 8px 10px 24px;
+	display: flex;
+	flex-direction: column;
+	gap: var(--chuk-gap);
+}
+.chuk-empty {
+	text-align: center;
+	color: var(--text-faint);
+	font-size: var(--font-ui-small);
+	padding: 24px 8px;
+}
+.chuk-more {
+	align-self: center;
+	margin-top: 4px;
+	font-size: var(--font-ui-smaller);
+	height: 24px !important;
+	border-radius: 999px !important;
+	padding: 0 12px !important;
+}
+
+.chuk-card {
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--chuk-radius);
+	padding: 7px 10px 6px;
+	cursor: pointer;
+	transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+	animation: chuk-pop 160ms ease-out;
+}
+.chuk-card:hover {
+	border-color: hsla(var(--interactive-accent-hsl), 0.45);
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+	transform: translateY(-1px);
+}
+.chuk-card.is-done .chuk-body {
+	color: var(--text-faint);
+	text-decoration: line-through;
+	text-decoration-color: var(--text-faint);
+}
+@keyframes chuk-pop {
+	from {
+		opacity: 0;
+		transform: translateY(2px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.chuk-card {
+		animation: none;
+		transition: none;
+	}
+}
+
+.chuk-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 7px;
+}
+.chuk-check {
+	flex: none;
+	margin: 3px 0 0 !important;
+	cursor: pointer;
+}
+.chuk-body {
+	flex: 1;
+	min-width: 0;
+	font-size: var(--font-ui-small);
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+.chuk-body > *:first-child {
+	margin-top: 0;
+}
+.chuk-body > *:last-child {
+	margin-bottom: 0;
+}
+.chuk-body p {
+	margin: 0 0 4px;
+}
+.chuk-body ul,
+.chuk-body ol {
+	margin: 2px 0;
+	padding-inline-start: 18px;
+}
+.chuk-body img {
+	border-radius: 8px;
+	max-height: 180px;
+}
+/* Tags are shown as chips below, so mute the inline ones. */
+.chuk-body a.tag {
+	font-size: 0.9em;
+	padding: 0 4px;
+}
+
+.chuk-meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	margin-top: 4px;
+	min-height: 16px;
+}
+.chuk-card-tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 3px;
+	min-width: 0;
+}
+.chuk-tag {
+	font-size: 10.5px;
+	line-height: 16px;
+	padding: 0 6px;
+	border-radius: 999px;
+	color: var(--text-accent);
+	background: hsla(var(--interactive-accent-hsl), 0.1);
+	cursor: pointer;
+	white-space: nowrap;
+}
+.chuk-tag:hover {
+	background: hsla(var(--interactive-accent-hsl), 0.2);
+}
+.chuk-when {
+	flex: none;
+	display: flex;
+	gap: 6px;
+	font-size: 10.5px;
+	color: var(--text-faint);
+	white-space: nowrap;
+}
+.chuk-file {
+	max-width: 90px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* Modal */
+.chuk-modal .chuk-modal-input {
+	width: 100%;
+	resize: vertical;
+	min-height: 70px;
+	border-radius: var(--radius-m, 8px);
+	font-size: var(--font-ui-medium);
+}
+.chuk-modal .chuk-modal-actions {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 8px;
+}
