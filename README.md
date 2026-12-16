@@ -1,11 +1,35 @@
-# Chuk
+# Bullet Dashboard
 
-Every bullet is a little thing. Inspired by Mindchuk: Chuk shows each top-level
-bullet in your notes as a small card in a feed, newest first.
+Every bullet is a little card. Bullet Dashboard shows each top-level bullet in your notes
+(or each paragraph, or each whole note, per folder) as a small card in one fast,
+searchable feed. Flip to **Tasks** to see just your tasks, and sort by **newest date** or
+**last edited**.
 
-Chuk is read-only: it never creates notes or adds text. The only edit it makes is
-ticking a task checkbox on the source line.
+It is read-only: it never creates notes or adds text. The only edit it makes is ticking a
+task checkbox on the source line.
 
+> Renamed from "Chuk" in 0.6.0. The plugin id changed from `chuk` to `bullet-dashboard`, so
+> settings from the old id don't carry over: set your card sources again, then you can
+> disable and delete the old "Chuk" plugin.
+
+## Install
+
+**With BRAT:** install [BRAT](https://github.com/TfTHacker/obsidian42-brat), then
+*BRAT: Add a beta plugin for testing* and enter `ryancolinoconnor/bullet-dashboard`.
+
+**By hand:** download `main.js`, `manifest.json` and `styles.css` from the
+[latest release](https://github.com/ryancolinoconnor/bullet-dashboard/releases/latest) into
+`<vault>/.obsidian/plugins/bullet-dashboard/`, then enable it in Settings > Community plugins.
+
+## Features
+
+- **Header**: search box, a current-note button, and one row of small toggles:
+  - **All / Tasks**: Tasks shows only task bullets, with **Open / Done / Any** next to it.
+  - **Newest / Edited**: sort by the card's date or by when you last edited it.
+  - Tag chips (most used first) to filter by tag.
+- **Cards**: rendered markdown, tag pills, a source badge, a short date and a task checkbox.
+  Tasks get a green stripe, whole-note cards (e.g. voice memos) a purple one. Click a card to
+  jump to that line.
 - **Source** (settings): the whole vault (default), a folder, or a single note. Exclude folders
   with a comma-separated list.
 - **Card sources** (settings): rules of folder + mode. The most specific folder wins (an exact
@@ -17,27 +41,42 @@ ticking a task checkbox on the source line.
     button. Frontmatter tags become chips.
   Each card has a badge: the rule's label, else the folder name (whole-note mode), else the note
   name. Click a badge, or type `source:label`, to filter to it; `-source:label` hides it.
-  Example for voice memos: folder `Murlivo`, mode *Whole note*, label `Voice memo`.
+  Example for voice memos: folder `Voice memos`, mode *Whole note*, label `Voice memo`.
 - **Current note only**: the file button next to search (or the command) limits the feed to
   the note you have open, and follows you as you switch notes.
-- **Cards**: one per top-level bullet (nested bullets stay with their parent), rendered markdown,
-  tag chips, short date, task checkbox. Click a card to jump to that line.
-- **Order**: one flat stream, newest first, never grouped by day. Date = a
-  `<!-- chuk:YYYY-MM-DDTHH:mm -->` marker if present (hidden on the card), else the nearest date
-  heading above, else an inline `📅 2026-12-16` / `2026-12-16`, else the file's modified time.
+- **Date** (Newest sort): a `<!-- chuk:YYYY-MM-DDTHH:mm -->` marker if present (hidden on the
+  card), else the nearest date heading above, else an inline `📅 2026-12-16` / `2026-12-16`,
+  else the file's modified time. One flat stream, never grouped by day.
+- **Last edited** (Edited sort): Obsidian only records when a *file* changed, so Bullet
+  Dashboard stamps each card itself. While the plugin is running, any bullet whose text
+  (or task checkbox) changes, or that is new, is stamped with the current time. Stamps are
+  keyed by note + a hash of the bullet's content, so moving a bullet to another line keeps its
+  stamp, and renaming a note carries its stamps along. Bullets that were never seen changing
+  fall back to their note's modified time. Stamps are saved in the plugin's `data.json` a few
+  seconds after you stop typing. Caveats: edits made while Obsidian was closed (or synced in
+  from another device before startup) only get the note's modified time; two identical bullets
+  in one note share a stamp.
 - **Search** (filters on every keystroke; case-insensitive; every term must match):
   words, `"exact phrase"`, `#tag` or `tag:x` (`#a` also matches `#a/b`), `path:folder`,
-  `file:name`, `source:label`, `is:task` / `is:done` / `is:open`, and `-term` to exclude. Tag chips add to the
-  filter. The box shows the match count; Esc clears it.
-- **Open**: ribbon icon or "Open feed in sidebar", "Open feed in new tab" (cards flow into a
-  grid there), and **Chuk: Search** (bind a hotkey) to jump straight into the search box.
+  `file:name`, `source:label`, `is:task` / `is:done` / `is:open`, and `-term` to exclude. The
+  box shows the match count; Esc clears it.
+- **Commands**: *Open feed in sidebar*, *Open feed in new tab* (cards flow into a grid there),
+  *Search* (bind a hotkey), *Show tasks*, *Show all cards*, *Toggle sort (newest date / last
+  edited)*, *Toggle current note only*.
 - **Compact cards** (setting, on by default): long bullets are clipped to a few lines.
 - **Performance**: one scan when the feed first opens (files with no list items per Obsidian's
-  metadata cache are skipped), a per-file cache, then only changed files are re-parsed.
+  metadata cache are skipped), a per-file cache, then only changed files are re-parsed. Tested
+  with 32,000 synthetic bullets.
 
 ## Develop
 
     npm install
     npm run typecheck && npm test && npm run build
 
-Install: copy `main.js`, `manifest.json`, `styles.css` into `<vault>/.obsidian/plugins/chuk/`.
+Release: bump `manifest.json`, `package.json` and `versions.json`, build, then create a GitHub
+release whose tag equals the manifest version (no `v`) with `main.js`, `manifest.json` and
+`styles.css` attached. `.github/workflows/release.yml` also builds and attaches them on tag push.
+
+## License
+
+MIT

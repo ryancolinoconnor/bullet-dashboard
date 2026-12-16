@@ -49,7 +49,12 @@ export interface Chuk {
 	source: string;
 	/** Note title for whole-note cards. */
 	title?: string;
+	/** Last time this card's content was seen changing (epoch ms); file mtime when never seen. */
+	edited?: number;
 }
+
+export type SortMode = "date" | "edited";
+export type TaskView = "open" | "done" | "any";
 
 export const LIST_RE = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
 const TASK_RE = /^\[(.)\][ \t]+/;
@@ -363,8 +368,13 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
  * Newest first by date. Ties within a file: quick-add (marker) chuks are prepended,
  * so the earlier line is newer; other bullets are usually appended, so the later line is newer.
  */
-export function sortChuks(chuks: Chuk[]): Chuk[] {
+export function sortChuks(chuks: Chuk[], by: SortMode = "date"): Chuk[] {
 	return [...chuks].sort((a, b) => {
+		if (by === "edited") {
+			const ea = a.edited ?? 0;
+			const eb = b.edited ?? 0;
+			if (eb !== ea) return eb - ea;
+		}
 		if (b.date !== a.date) return b.date - a.date;
 		if (a.path !== b.path) return a.path < b.path ? -1 : 1;
 		if (a.dateSource === "marker" && b.dateSource === "marker") return a.line - b.line;
@@ -376,6 +386,8 @@ export interface Filter {
 	query: string;
 	/** Tags selected with the chips (AND). */
 	tags: string[];
+	/** Tasks-only view: open, done or any task. Omitted/null = all cards. */
+	tasks?: TaskView | null;
 }
 
 export type IsFlag = "task" | "done" | "open";
@@ -452,6 +464,7 @@ function matchTerm(c: Chuk, t: Term): boolean {
 export function filterChuks(chuks: Chuk[], filter: Filter): Chuk[] {
 	const terms = parseQuery(filter.query);
 	for (const t of filter.tags) terms.push({ kind: "tag", value: t.toLowerCase(), negate: false });
+	if (filter.tasks) terms.push({ kind: "is", value: filter.tasks === "any" ? "task" : filter.tasks, negate: false });
 	if (!terms.length) return chuks;
 	const out: Chuk[] = [];
 	outer: for (const c of chuks) {

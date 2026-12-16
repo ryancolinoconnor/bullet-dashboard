@@ -46,7 +46,7 @@ describe("frontmatter", () => {
 describe("file mode", () => {
 	it("makes one card per note, dated by frontmatter", () => {
 		const md = "---\ncreated: 2026-03-04T08:15\ntags: [voice]\n---\n\nBought milk. Thought about #ideas\n\nSecond para";
-		const [c, ...rest] = parseFileCard(md, "Murlivo/Memo 12.md", MTIME, CTIME);
+		const [c, ...rest] = parseFileCard(md, "Voice/Memo 12.md", MTIME, CTIME);
 		expect(rest).toEqual([]);
 		expect(c.kind).toBe("file");
 		expect(c.title).toBe("Memo 12");
@@ -126,25 +126,25 @@ describe("paragraphs mode", () => {
 describe("rules", () => {
 	const rules: CardRule[] = [
 		{ folder: "", mode: "bullets", label: "" },
-		{ folder: "Murlivo", mode: "file", label: "" },
-		{ folder: "Murlivo/Long", mode: "paragraphs", label: "Long memo" },
+		{ folder: "Voice", mode: "file", label: "" },
+		{ folder: "Voice/Long", mode: "paragraphs", label: "Long memo" },
 		{ folder: "Inbox.md", mode: "paragraphs", label: "" },
 	];
 
 	it("most specific folder wins; exact note path beats folders", () => {
 		expect(ruleFor("Daily/2026-01-01.md", rules)?.mode).toBe("bullets");
-		expect(ruleFor("Murlivo/a.md", rules)?.mode).toBe("file");
-		expect(ruleFor("Murlivo/Long/a.md", rules)?.mode).toBe("paragraphs");
-		expect(ruleFor("MurlivoX/a.md", rules)?.mode).toBe("bullets");
+		expect(ruleFor("Voice/a.md", rules)?.mode).toBe("file");
+		expect(ruleFor("Voice/Long/a.md", rules)?.mode).toBe("paragraphs");
+		expect(ruleFor("VoiceX/a.md", rules)?.mode).toBe("bullets");
 		expect(ruleFor("Inbox.md", rules)?.mode).toBe("paragraphs");
-		expect(ruleFor("/Murlivo/", [{ folder: "/Murlivo/", mode: "file", label: "" }])).toBeNull();
-		expect(ruleFor("Murlivo/a.md", [{ folder: "/Murlivo/", mode: "file", label: "" }])?.mode).toBe("file");
-		expect(ruleFor("a.md", [{ folder: "Murlivo", mode: "file", label: "" }])).toBeNull();
+		expect(ruleFor("/Voice/", [{ folder: "/Voice/", mode: "file", label: "" }])).toBeNull();
+		expect(ruleFor("Voice/a.md", [{ folder: "/Voice/", mode: "file", label: "" }])?.mode).toBe("file");
+		expect(ruleFor("a.md", [{ folder: "Voice", mode: "file", label: "" }])).toBeNull();
 	});
 
 	it("badge: label, else folder name for file mode, else note name", () => {
-		expect(badgeFor("Murlivo/Long/a.md", rules[2])).toBe("Long memo");
-		expect(badgeFor("Murlivo/a.md", rules[1])).toBe("Murlivo");
+		expect(badgeFor("Voice/Long/a.md", rules[2])).toBe("Long memo");
+		expect(badgeFor("Voice/a.md", rules[1])).toBe("Voice");
 		expect(badgeFor("Daily/2026-01-01.md", rules[0])).toBe("2026-01-01");
 	});
 
@@ -157,7 +157,7 @@ describe("rules", () => {
 
 describe("source: search", () => {
 	it("filters by badge text, negation and quotes", () => {
-		const memos = parseFileCard("milk", "Murlivo/m1.md", MTIME, CTIME).map((c) => ({ ...c, source: "Voice memo" }));
+		const memos = parseFileCard("milk", "Voice/m1.md", MTIME, CTIME).map((c) => ({ ...c, source: "Voice memo" }));
 		const bullets = parseChuks("- milk run\n- other", "Daily/d.md", MTIME);
 		const all = [...memos, ...bullets];
 		expect(filterChuks(all, { query: "source:voice", tags: [] })).toHaveLength(1);

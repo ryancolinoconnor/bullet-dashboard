@@ -1,9 +1,9 @@
 {
-	"id": "chuk",
-	"name": "Chuk",
-	"version": "0.5.0",
+	"id": "bullet-dashboard",
+	"name": "Bullet Dashboard",
+	"version": "0.6.0",
 	"minAppVersion": "1.4.0",
-	"description": "Every bullet is a little thing. A Mindchuk-style card feed of your bullets with tags, search and quick add.",
+	"description": "Every bullet is a little card. A fast, searchable dashboard of the bullets, tasks and notes already in your vault, sortable by date or last edit.",
 	"author": "Ryan O'Connor",
 	"isDesktopOnly": false
 }

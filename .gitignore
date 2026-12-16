@@ -2,3 +2,5 @@ node_modules/
 main.js
 *.map
 data.json
+*.zip
+.DS_Store

@@ -132,11 +132,11 @@ describe("ChukIndex", () => {
 	it("uses the parse hook per rule (whole-note memos alongside bullets)", async () => {
 		const rules: CardRule[] = [
 			{ folder: "", mode: "bullets", label: "" },
-			{ folder: "Murlivo", mode: "file", label: "Voice memo" },
+			{ folder: "Voice", mode: "file", label: "Voice memo" },
 		];
 		const files = [
 			file("Daily/d.md", "- bullet one\n- bullet two", 5),
-			file("Murlivo/m1.md", "---\ncreated: 2026-03-04T08:15\n---\nI was thinking about the trip", 5, false),
+			file("Voice/m1.md", "---\ncreated: 2026-03-04T08:15\n---\nI was thinking about the trip", 5, false),
 		];
 		const io: IndexIO<F> = {
 			list: () => files,

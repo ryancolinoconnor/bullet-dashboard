@@ -17,16 +17,17 @@ import {
 } from "obsidian";
 import { ChukIndex } from "./chukIndex";
 import { badgeFor, CardMode, CardRule, DEFAULT_RULES, normFolder, parseByMode, ruleFor } from "./cards";
-import { Chuk, filterChuks, toggleTaskLine } from "./parser";
+import { EditStamps } from "./editStamps";
+import { Chuk, filterChuks, SortMode, TaskView, toggleTaskLine } from "./parser";
 
 /** File cards longer than this get a "more" button. */
 const PREVIEW_CHARS = 300;
 
-export const VIEW_TYPE_CHUK = "chuk-feed";
+export const VIEW_TYPE_BD = "bullet-dashboard-feed";
 
 type SourceMode = "note" | "folder" | "vault";
 
-interface ChukSettings {
+interface BulletDashboardSettings {
 	source: SourceMode;
 	notePath: string;
 	folderPath: string;
@@ -36,18 +37,29 @@ interface ChukSettings {
 	compact: boolean;
 	/** Card sources: how notes under each folder become cards. Most specific folder wins. */
 	rules: CardRule[];
+	/** "all" cards, or only "tasks" (filtered by taskFilter). */
+	view: "all" | "tasks";
+	taskFilter: TaskView;
+	/** Newest by card date, or by last edit. */
+	sort: SortMode;
 }
 
-const DEFAULT_SETTINGS: ChukSettings = {
+const DEFAULT_SETTINGS: BulletDashboardSettings = {
 	source: "vault",
-	notePath: "Chuk.md",
+	notePath: "Inbox.md",
 	folderPath: "",
 	exclude: "",
 	pageSize: 100,
 	currentNoteOnly: false,
 	compact: true,
 	rules: DEFAULT_RULES,
+	view: "all",
+	taskFilter: "open",
+	sort: "date",
 };
+
+/** How long to wait after the last stamp change before writing data.json. */
+const STAMP_SAVE_MS = 3000;
 
 const BULLETS_RULE: CardRule = { folder: "", mode: "bullets", label: "" };
 
@@ -55,12 +67,15 @@ const BULLETS_RULE: CardRule = { folder: "", mode: "bullets", label: "" };
  * Read-only view of existing bullets. The only write the plugin ever makes is
  * toggling a task checkbox on the source line.
  */
-export default class ChukPlugin extends Plugin {
-	settings: ChukSettings = DEFAULT_SETTINGS;
+export default class BulletDashboardPlugin extends Plugin {
+	settings: BulletDashboardSettings = DEFAULT_SETTINGS;
 	index!: ChukIndex<TFile>;
 	/** Last markdown file open in the main area (for "current note only"). */
 	activePath: string | null = null;
 	private refreshSoon = debounce(() => this.refreshViews(), 300, true);
+	stamps!: EditStamps;
+	/** Write stamps at most every few seconds while you type (no timer reset, so it always lands). */
+	private saveStampsSoon = debounce(() => void this.persist(), STAMP_SAVE_MS, false);
 
 	async onload() {
 		await this.loadSettings();
@@ -84,20 +99,27 @@ export default class ChukPlugin extends Plugin {
 				for (const c of cards) c.source = badge;
 				return cards;
 			},
-		});
+		}, this.stamps);
 
-		this.registerView(VIEW_TYPE_CHUK, (leaf) => new ChukView(leaf, this));
-		this.addRibbonIcon("sticky-note", "Open Chuk feed", () => this.activateView("sidebar"));
+		this.registerView(VIEW_TYPE_BD, (leaf) => new BulletDashboardView(leaf, this));
+		this.addRibbonIcon("sticky-note", "Open Bullet Dashboard", () => this.activateView("sidebar"));
 		this.addCommand({ id: "open-feed", name: "Open feed in sidebar", callback: () => this.activateView("sidebar") });
 		this.addCommand({ id: "open-feed-tab", name: "Open feed in new tab", callback: () => this.activateView("tab") });
-		// Shown as "Chuk: Search"; bind a hotkey in Settings > Hotkeys.
+		// Shown as "Bullet Dashboard: Search"; bind a hotkey in Settings > Hotkeys.
 		this.addCommand({ id: "search", name: "Search", callback: () => this.activateView("existing") });
 		this.addCommand({
 			id: "toggle-current-note",
 			name: "Toggle current note only",
 			callback: () => this.setCurrentNoteOnly(!this.settings.currentNoteOnly),
 		});
-		this.addSettingTab(new ChukSettingTab(this.app, this));
+		this.addCommand({ id: "show-tasks", name: "Show tasks", callback: () => void this.showTasks() });
+		this.addCommand({ id: "show-all", name: "Show all cards", callback: () => void this.setView({ view: "all" }, true) });
+		this.addCommand({
+			id: "toggle-sort",
+			name: "Toggle sort (newest date / last edited)",
+			callback: () => void this.setView({ sort: this.settings.sort === "date" ? "edited" : "date" }, true),
+		});
+		this.addSettingTab(new BulletDashboardSettingTab(this.app, this));
 
 		this.activePath = this.app.workspace.getActiveFile()?.path ?? null;
 
@@ -111,19 +133,25 @@ export default class ChukPlugin extends Plugin {
 					return;
 				}
 				const changed = await this.index.update(file);
+				if (this.stamps.dirty) this.saveStampsSoon();
 				if (changed || isActive) this.refreshSoon();
 			}),
 		);
 		this.registerEvent(
 			this.app.vault.on("delete", (f) => {
+				this.stamps.remove(f.path);
+				if (this.stamps.dirty) this.saveStampsSoon();
 				if (this.index.remove(f.path) || f.path === this.activePath) this.refreshSoon();
 			}),
 		);
 		this.registerEvent(
 			this.app.vault.on("rename", async (f, oldPath) => {
+				this.stamps.rename(oldPath, f.path);
+				if (this.stamps.dirty) this.saveStampsSoon();
 				let changed = this.index.remove(oldPath);
 				if (oldPath === this.activePath) this.activePath = f.path;
-				if (f instanceof TFile && this.index.built) changed = (await this.index.update(f)) || changed;
+				// A rename is not an edit: don't stamp its bullets "now".
+				if (f instanceof TFile && this.index.built) changed = (await this.index.update(f, false)) || changed;
 				if (changed) this.refreshSoon();
 			}),
 		);
@@ -137,11 +165,24 @@ export default class ChukPlugin extends Plugin {
 	}
 
 	onunload() {
+		if (this.stamps?.dirty) void this.persist();
 		this.index?.clear();
 	}
 
+	/** data.json = settings plus the per-bullet edit stamps. */
+	async persist() {
+		this.stamps.dirty = false;
+		await this.saveData({ ...this.settings, editStamps: this.stamps.toJSON() });
+	}
+
 	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		const data = ((await this.loadData()) ?? {}) as Partial<BulletDashboardSettings> & { editStamps?: unknown };
+		const { editStamps, ...rest } = data;
+		this.stamps = new EditStamps(editStamps);
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, rest);
+		if (this.settings.view !== "tasks") this.settings.view = "all";
+		if (!["open", "done", "any"].includes(this.settings.taskFilter)) this.settings.taskFilter = "open";
+		if (this.settings.sort !== "edited") this.settings.sort = "date";
 		const rules = Array.isArray(this.settings.rules) ? this.settings.rules : DEFAULT_RULES;
 		this.settings.rules = rules
 			.filter((r) => r && typeof r.folder === "string")
@@ -168,7 +209,7 @@ export default class ChukPlugin extends Plugin {
 	}, 800, true);
 
 	async saveSettings(reindex = true) {
-		await this.saveData(this.settings);
+		await this.persist();
 		if (reindex) this.reindexSoon();
 		else this.refreshViews();
 	}
@@ -178,8 +219,19 @@ export default class ChukPlugin extends Plugin {
 		await this.saveSettings(false);
 	}
 
+	/** Change view/sort/task filter and redraw (no reindex). reveal: also open the feed. */
+	async setView(patch: Partial<Pick<BulletDashboardSettings, "view" | "taskFilter" | "sort">>, reveal = false) {
+		Object.assign(this.settings, patch);
+		await this.saveSettings(false);
+		if (reveal) await this.activateView("existing", false);
+	}
+
+	async showTasks() {
+		await this.setView({ view: "tasks" }, true);
+	}
+
 	notePath(): string {
-		let p = normalizePath(this.settings.notePath.trim() || "Chuk.md");
+		let p = normalizePath(this.settings.notePath.trim() || "Inbox.md");
 		if (!p.toLowerCase().endsWith(".md")) p += ".md";
 		return p;
 	}
@@ -218,13 +270,13 @@ export default class ChukPlugin extends Plugin {
 		if (this.settings.currentNoteOnly) {
 			const f = this.activePath ? this.app.vault.getAbstractFileByPath(this.activePath) : null;
 			if (!(f instanceof TFile) || f.extension !== "md") return { chuks: [], empty: "Open a note to see its cards." };
-			return { chuks: await this.index.forFile(f), empty: "No cards in this note." };
+			return { chuks: await this.index.forFile(f, this.settings.sort), empty: "No cards in this note." };
 		}
 		if (this.settings.source === "note" && !this.sourceFiles().length) {
-			return { chuks: [], empty: `${this.notePath()} not found. Change the source in Chuk settings.` };
+			return { chuks: [], empty: `${this.notePath()} not found. Change the source in Bullet Dashboard settings.` };
 		}
 		await this.index.build();
-		return { chuks: this.index.all(), empty: "No cards found. Check the card sources in Chuk settings." };
+		return { chuks: this.index.all(this.settings.sort), empty: "No cards found. Check the card sources in Bullet Dashboard settings." };
 	}
 
 	async toggleTask(chuk: Chuk): Promise<void> {
@@ -253,7 +305,7 @@ export default class ChukPlugin extends Plugin {
 			return lines.join(nl);
 		});
 		if (!ok) {
-			new Notice("Chuk: couldn't find that task line any more. Refreshing.");
+			new Notice("Bullet Dashboard: couldn't find that task line any more. Refreshing.");
 			this.refreshViews();
 		}
 	}
@@ -272,9 +324,9 @@ export default class ChukPlugin extends Plugin {
 	}
 
 	refreshViews() {
-		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CHUK)) {
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_BD)) {
 			const v = leaf.view;
-			if (v instanceof ChukView) void v.reload();
+			if (v instanceof BulletDashboardView) void v.reload();
 		}
 	}
 
@@ -282,13 +334,13 @@ export default class ChukPlugin extends Plugin {
 	 * Show the feed and focus its search box.
 	 * "existing": reuse an open feed (sidebar or tab), else open in the sidebar.
 	 */
-	async activateView(where: "sidebar" | "tab" | "existing") {
+	async activateView(where: "sidebar" | "tab" | "existing", focusSearch = true) {
 		const { workspace } = this.app;
 		let leaf: WorkspaceLeaf | null = null;
 		if (where === "tab") {
 			leaf = workspace.getLeaf("tab");
 		} else {
-			const open = workspace.getLeavesOfType(VIEW_TYPE_CHUK);
+			const open = workspace.getLeavesOfType(VIEW_TYPE_BD);
 			leaf =
 				where === "existing"
 					? open[0] ?? null
@@ -296,13 +348,13 @@ export default class ChukPlugin extends Plugin {
 			if (!leaf) leaf = workspace.getRightLeaf(false);
 		}
 		if (!leaf) return;
-		if (leaf.view.getViewType() !== VIEW_TYPE_CHUK) {
-			await leaf.setViewState({ type: VIEW_TYPE_CHUK, active: true });
+		if (leaf.view.getViewType() !== VIEW_TYPE_BD) {
+			await leaf.setViewState({ type: VIEW_TYPE_BD, active: true });
 		}
 		await workspace.revealLeaf(leaf);
 		workspace.setActiveLeaf(leaf, { focus: true });
 		const v = leaf.view;
-		if (v instanceof ChukView) v.focusSearch();
+		if (v instanceof BulletDashboardView && focusSearch) v.focusSearch();
 	}
 }
 
@@ -334,8 +386,8 @@ function addToken(query: string, token: string): string {
 	return (query.trim() + " " + token).trim();
 }
 
-class ChukView extends ItemView {
-	private plugin: ChukPlugin;
+class BulletDashboardView extends ItemView {
+	private plugin: BulletDashboardPlugin;
 	private chuks: Chuk[] = [];
 	private emptyText = "";
 	private query = "";
@@ -344,6 +396,7 @@ class ChukView extends ItemView {
 	private tagBarEl!: HTMLElement;
 	private listEl!: HTMLElement;
 	private scopeBtn!: HTMLElement;
+	private controlsEl!: HTMLElement;
 	private renderScope: Component | null = null;
 	private loading = false;
 	private pending = false;
@@ -353,16 +406,16 @@ class ChukView extends ItemView {
 	private frame = 0;
 	private renderGen = 0;
 
-	constructor(leaf: WorkspaceLeaf, plugin: ChukPlugin) {
+	constructor(leaf: WorkspaceLeaf, plugin: BulletDashboardPlugin) {
 		super(leaf);
 		this.plugin = plugin;
 	}
 
 	getViewType() {
-		return VIEW_TYPE_CHUK;
+		return VIEW_TYPE_BD;
 	}
 	getDisplayText() {
-		return "Chuk";
+		return "Bullet Dashboard";
 	}
 	getIcon() {
 		return "sticky-note";
@@ -371,21 +424,21 @@ class ChukView extends ItemView {
 	async onOpen() {
 		const root = this.contentEl;
 		root.empty();
-		root.addClass("chuk-view");
+		root.addClass("bd-view");
 
-		const top = root.createDiv({ cls: "chuk-top" });
-		const row = top.createDiv({ cls: "chuk-toprow" });
+		const top = root.createDiv({ cls: "bd-top" });
+		const row = top.createDiv({ cls: "bd-toprow" });
 
-		const search = row.createDiv({ cls: "chuk-search" });
-		const sIcon = search.createSpan({ cls: "chuk-search-icon" });
+		const search = row.createDiv({ cls: "bd-search" });
+		const sIcon = search.createSpan({ cls: "bd-search-icon" });
 		setIcon(sIcon, "search");
 		const sInput = search.createEl("input", {
 			type: "search",
-			cls: "chuk-search-input",
+			cls: "bd-search-input",
 			attr: { placeholder: "Search  #tag  source:  path:  is:open", "aria-label": "Search cards", spellcheck: "false" },
 		});
 		this.searchEl = sInput;
-		this.countEl = search.createSpan({ cls: "chuk-count" });
+		this.countEl = search.createSpan({ cls: "bd-count" });
 		// Filter on every keystroke; coalesce to one render per animation frame.
 		sInput.addEventListener("input", () => {
 			this.query = sInput.value;
@@ -407,15 +460,18 @@ class ChukView extends ItemView {
 			}
 		});
 
-		this.scopeBtn = row.createEl("button", { cls: "chuk-scope-btn" });
+		this.scopeBtn = row.createEl("button", { cls: "bd-scope-btn" });
 		setIcon(this.scopeBtn, "file-text");
 		this.scopeBtn.addEventListener("click", () => {
 			void this.plugin.setCurrentNoteOnly(!this.plugin.settings.currentNoteOnly);
 		});
 		this.updateScopeBtn();
 
-		this.tagBarEl = top.createDiv({ cls: "chuk-tagbar" });
-		this.listEl = root.createDiv({ cls: "chuk-list" });
+		this.controlsEl = top.createDiv({ cls: "bd-controls" });
+		this.renderControls();
+
+		this.tagBarEl = top.createDiv({ cls: "bd-tagbar" });
+		this.listEl = root.createDiv({ cls: "bd-list" });
 
 		// Internal links inside rendered cards.
 		this.registerDomEvent(
@@ -427,7 +483,7 @@ class ChukView extends ItemView {
 				e.preventDefault();
 				e.stopPropagation();
 				const href = a.getAttribute("data-href") ?? a.getAttribute("href") ?? "";
-				const card = a.closest(".chuk-card") as HTMLElement | null;
+				const card = a.closest(".bd-card") as HTMLElement | null;
 				const src = card?.dataset.path ?? "";
 				void this.app.workspace.openLinkText(href, src, e.ctrlKey || e.metaKey);
 			},
@@ -435,7 +491,7 @@ class ChukView extends ItemView {
 		);
 
 		await this.reload();
-		if (this.app.workspace.getActiveViewOfType(ChukView) === this) this.focusSearch();
+		if (this.app.workspace.getActiveViewOfType(BulletDashboardView) === this) this.focusSearch();
 	}
 
 	focusSearch() {
@@ -459,8 +515,49 @@ class ChukView extends ItemView {
 		this.scopeBtn.setAttr("aria-label", on ? "Showing current note only (click for all)" : "Show current note only");
 	}
 
+	/** One row of small toggles: All / Tasks, (Open / Done / Any), and the sort pill. */
+	private renderControls() {
+		const el = this.controlsEl;
+		if (!el) return;
+		el.empty();
+		const s = this.plugin.settings;
+		const seg = <T extends string>(cls: string, label: string, opts: [T, string][], value: T, set: (v: T) => void) => {
+			const g = el.createDiv({ cls: "bd-seg " + cls, attr: { role: "group", "aria-label": label } });
+			for (const [v, text] of opts) {
+				const b = g.createEl("button", { cls: "bd-seg-btn" + (v === value ? " is-active" : ""), text });
+				b.setAttr("aria-pressed", String(v === value));
+				b.addEventListener("click", () => {
+					if (v !== value) set(v);
+				});
+			}
+		};
+		seg("bd-seg-view", "Show", [["all", "All"], ["tasks", "Tasks"]], s.view, (v) => {
+			this.shown = 0;
+			void this.plugin.setView({ view: v });
+		});
+		if (s.view === "tasks") {
+			seg("bd-seg-sub", "Task status", [["open", "Open"], ["done", "Done"], ["any", "Any"]], s.taskFilter, (v) => {
+				this.shown = 0;
+				void this.plugin.setView({ taskFilter: v });
+			});
+		}
+		el.createDiv({ cls: "bd-spacer" });
+		const edited = s.sort === "edited";
+		const sort = el.createEl("button", {
+			cls: "bd-sort" + (edited ? " is-active" : ""),
+			attr: { "aria-label": edited ? "Sorted by last edited (click for newest date)" : "Sorted by newest date (click for last edited)" },
+		});
+		setIcon(sort.createSpan({ cls: "bd-sort-icon" }), edited ? "history" : "calendar");
+		sort.createSpan({ text: edited ? "Edited" : "Newest" });
+		sort.addEventListener("click", () => {
+			this.shown = 0;
+			void this.plugin.setView({ sort: edited ? "date" : "edited" });
+		});
+	}
+
 	async reload() {
 		if (!this.listEl) return;
+		this.renderControls();
 		if (this.loading) {
 			this.pending = true;
 			return;
@@ -472,15 +569,15 @@ class ChukView extends ItemView {
 		this.lastMode = mode;
 		if (!this.plugin.index.built && !this.plugin.settings.currentNoteOnly && !this.chuks.length) {
 			this.listEl.empty();
-			this.listEl.createDiv({ cls: "chuk-empty", text: "Gathering cards…" });
+			this.listEl.createDiv({ cls: "bd-empty", text: "Gathering cards…" });
 		}
 		try {
 			const { chuks, empty } = await this.plugin.feed();
 			this.chuks = chuks;
 			this.emptyText = empty;
 		} catch (err) {
-			console.error("Chuk: failed to load", err);
-			new Notice("Chuk: failed to load cards (see console).");
+			console.error("Bullet Dashboard: failed to load", err);
+			new Notice("Bullet Dashboard: failed to load cards (see console).");
 		} finally {
 			this.loading = false;
 		}
@@ -530,7 +627,7 @@ class ChukView extends ItemView {
 		});
 		bar.toggleClass("is-empty", tags.length === 0);
 		if (this.selected.length) {
-			const clear = bar.createEl("button", { cls: "chuk-chip chuk-chip-clear", attr: { "aria-label": "Clear tag filter" } });
+			const clear = bar.createEl("button", { cls: "bd-chip bd-chip-clear", attr: { "aria-label": "Clear tag filter" } });
 			setIcon(clear, "x");
 			clear.addEventListener("click", () => {
 				this.selected = [];
@@ -541,10 +638,10 @@ class ChukView extends ItemView {
 		}
 		for (const { tag, n } of tags.slice(0, 60)) {
 			const chip = bar.createEl("button", {
-				cls: "chuk-chip" + (sel.has(tag.toLowerCase()) ? " is-active" : ""),
+				cls: "bd-chip" + (sel.has(tag.toLowerCase()) ? " is-active" : ""),
 				text: "#" + tag,
 			});
-			chip.createSpan({ cls: "chuk-chip-count", text: String(n) });
+			chip.createSpan({ cls: "bd-chip-count", text: String(n) });
 			chip.addEventListener("click", () => this.toggleTag(tag));
 		}
 	}
@@ -558,13 +655,16 @@ class ChukView extends ItemView {
 		const list = this.listEl;
 		list.empty();
 		list.toggleClass("is-compact", this.plugin.settings.compact);
-		const items = filterChuks(this.chuks, { query: this.query, tags: this.selected });
-		const filtered = !!this.query.trim() || this.selected.length > 0;
+		const s = this.plugin.settings;
+		const tasks = s.view === "tasks" ? s.taskFilter : null;
+		const items = filterChuks(this.chuks, { query: this.query, tags: this.selected, tasks });
+		const filtered = !!this.query.trim() || this.selected.length > 0 || !!tasks;
 		this.countEl?.setText(
 			filtered ? `${items.length.toLocaleString()} / ${this.chuks.length.toLocaleString()}` : this.chuks.length.toLocaleString(),
 		);
 		if (!items.length) {
-			list.createDiv({ cls: "chuk-empty", text: this.chuks.length ? "No cards match." : this.emptyText });
+			const none = tasks ? (tasks === "done" ? "No done tasks." : tasks === "open" ? "No open tasks. 🎉" : "No tasks.") : "No cards match.";
+			list.createDiv({ cls: "bd-empty", text: this.chuks.length ? none : this.emptyText });
 			return;
 		}
 		const page = this.plugin.settings.pageSize || 150;
@@ -578,7 +678,7 @@ class ChukView extends ItemView {
 		const more = items.length > this.shown ? items.length - this.shown : 0;
 		const addMore = () => {
 			if (!more) return;
-			const btn = list.createEl("button", { cls: "chuk-more", text: `Show more (${more.toLocaleString()})` });
+			const btn = list.createEl("button", { cls: "bd-more", text: `Show more (${more.toLocaleString()})` });
 			btn.addEventListener("click", () => {
 				this.shown += page;
 				this.renderList();
@@ -598,14 +698,15 @@ class ChukView extends ItemView {
 	}
 
 	private renderCard(list: HTMLElement, c: Chuk, scope: Component, showPath: boolean) {
-		const card = list.createDiv({ cls: "chuk-card" });
+		const card = list.createDiv({ cls: "bd-card" });
 		card.dataset.path = c.path;
 		if (c.task) card.addClass("is-task");
+		if (c.kind === "file") card.addClass("is-note");
 		if (c.task?.checked) card.addClass("is-done");
 
-		const row = card.createDiv({ cls: "chuk-row" });
+		const row = card.createDiv({ cls: "bd-row" });
 		if (c.task) {
-			const cb = row.createEl("input", { type: "checkbox", cls: "task-list-item-checkbox chuk-check" });
+			const cb = row.createEl("input", { type: "checkbox", cls: "task-list-item-checkbox bd-check" });
 			cb.checked = c.task.checked;
 			cb.addEventListener("click", (e) => {
 				e.stopPropagation();
@@ -613,12 +714,12 @@ class ChukView extends ItemView {
 				void this.plugin.toggleTask(c);
 			});
 		}
-		const main = row.createDiv({ cls: "chuk-main" });
+		const main = row.createDiv({ cls: "bd-main" });
 		if (c.kind === "file") {
 			card.addClass("is-file");
-			if (c.title) main.createDiv({ cls: "chuk-title", text: c.title });
+			if (c.title) main.createDiv({ cls: "bd-title", text: c.title });
 		}
-		const body = main.createDiv({ cls: "chuk-body markdown-rendered" });
+		const body = main.createDiv({ cls: "bd-body markdown-rendered" });
 		const long = c.kind === "file" && c.text.length > PREVIEW_CHARS;
 		const paint = (text: string) => {
 			body.empty();
@@ -629,7 +730,7 @@ class ChukView extends ItemView {
 		};
 		paint(long ? preview(c.text) : c.text);
 		if (long) {
-			const btn = main.createEl("button", { cls: "chuk-expand", text: "more" });
+			const btn = main.createEl("button", { cls: "bd-expand", text: "more" });
 			btn.addEventListener("click", (e) => {
 				e.stopPropagation();
 				const open = !body.hasClass("is-expanded");
@@ -640,44 +741,47 @@ class ChukView extends ItemView {
 			});
 		}
 
-		const meta = card.createDiv({ cls: "chuk-meta" });
-		const tagsEl = meta.createDiv({ cls: "chuk-card-tags" });
+		const meta = card.createDiv({ cls: "bd-meta" });
+		const tagsEl = meta.createDiv({ cls: "bd-card-tags" });
 		for (const t of c.tags) {
-			const chip = tagsEl.createSpan({ cls: "chuk-tag", text: "#" + t });
+			const chip = tagsEl.createSpan({ cls: "bd-tag", text: "#" + t });
 			chip.addEventListener("click", (e) => {
 				e.stopPropagation();
 				this.toggleTag(t);
 			});
 		}
-		const right = meta.createDiv({ cls: "chuk-when" });
+		const right = meta.createDiv({ cls: "bd-when" });
 		if (showPath && c.source) {
-			const badge = right.createSpan({ cls: "chuk-source", text: c.source, attr: { title: c.path } });
+			const badge = right.createSpan({ cls: "bd-source", text: c.source, attr: { title: c.path } });
 			badge.addEventListener("click", (e) => {
 				e.stopPropagation();
 				this.setQuery(addToken(this.query, "source:" + quoteToken(c.source)));
 			});
 		}
-		right.createSpan({
-			cls: "chuk-date",
-			text: shortDate(c.date),
-			attr: {
-				title:
-					moment(c.date).format(c.dateSource === "marker" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD") +
-					(c.dateSource === "mtime" ? " (file modified)" : c.dateSource === "ctime" ? " (file created)" : ""),
-			},
-		});
+		const dateTitle =
+			moment(c.date).format(c.dateSource === "marker" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD") +
+			(c.dateSource === "mtime" ? " (file modified)" : c.dateSource === "ctime" ? " (file created)" : "");
+		if (this.plugin.settings.sort === "edited" && c.edited !== undefined) {
+			right.createSpan({
+				cls: "bd-date is-edited",
+				text: moment(c.edited).isSame(moment(), "day") ? moment(c.edited).format("LT") : shortDate(c.edited),
+				attr: { title: "Edited " + moment(c.edited).format("YYYY-MM-DD HH:mm") + "\nDate " + dateTitle },
+			});
+		} else {
+			right.createSpan({ cls: "bd-date", text: shortDate(c.date), attr: { title: dateTitle } });
+		}
 
 		card.addEventListener("click", (e) => {
 			const t = e.target as HTMLElement;
-			if (t.closest("a, input, button, .chuk-tag, .chuk-source")) return;
+			if (t.closest("a, input, button, .bd-tag, .bd-source")) return;
 			if (window.getSelection()?.toString()) return; // let people select text
 			void this.plugin.openChuk(c, e.ctrlKey || e.metaKey);
 		});
 	}
 }
 
-class ChukSettingTab extends PluginSettingTab {
-	constructor(app: App, private plugin: ChukPlugin) {
+class BulletDashboardSettingTab extends PluginSettingTab {
+	constructor(app: App, private plugin: BulletDashboardPlugin) {
 		super(app, plugin);
 	}
 
@@ -688,7 +792,7 @@ class ChukSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Source")
-			.setDesc("Which notes Chuk reads. How each note becomes cards is set under Card sources below. Chuk never adds notes or text.")
+			.setDesc("Which notes Bullet Dashboard reads. How each note becomes cards is set under Card sources below. It never adds notes or text.")
 			.addDropdown((d) =>
 				d
 					.addOption("vault", "The whole vault")
@@ -707,7 +811,7 @@ class ChukSettingTab extends PluginSettingTab {
 				.setName("Note")
 				.setDesc("Path of the note to show, e.g. Inbox.md. It is not created if missing.")
 				.addText((t) =>
-					t.setPlaceholder("Chuk.md").setValue(s.notePath).onChange(async (v) => {
+					t.setPlaceholder("Inbox.md").setValue(s.notePath).onChange(async (v) => {
 						s.notePath = v;
 						await this.plugin.saveSettings();
 					}),
@@ -777,7 +881,7 @@ class ChukSettingTab extends PluginSettingTab {
 			.setHeading();
 		const save = () => void this.plugin.saveSettings();
 		rules.forEach((rule, i) => {
-			const row = new Setting(containerEl).setClass("chuk-rule");
+			const row = new Setting(containerEl).setClass("bd-rule");
 			row.setName(rule.folder.trim() ? normFolder(rule.folder) : "Whole vault");
 			row.addText((t) =>
 				t
