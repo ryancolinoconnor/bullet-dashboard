@@ -3,15 +3,21 @@
 Every bullet is a little thing. Inspired by Mindchuk: Chuk shows each top-level
 bullet in your notes as a small card in a feed, newest first.
 
-- **Source** (settings): one note (default `Chuk.md`, created if missing), a folder, or the whole vault.
-- **Cards**: rendered markdown, tag chips, short date, task checkbox (edits the source line).
-  Click a card to jump to that line. Nested bullets stay with their parent.
-- **Date**: the quick-add marker `<!-- chuk:YYYY-MM-DDTHH:mm -->` (hidden on the card), else the nearest date heading above the bullet (`## 2026-12-16`, `## Dec 16, 2026`, …),
-  else an inline `📅 2026-12-16` / `2026-12-16`, else the file's modified time.
+Chuk is read-only: it never creates notes or adds text. The only edit it makes is
+ticking a task checkbox on the source line.
+
+- **Source** (settings): the whole vault (default), a folder, or a single note. Exclude folders
+  with a comma-separated list.
+- **Current note only**: the file button next to search (or the command) limits the feed to
+  the note you have open, and follows you as you switch notes.
+- **Cards**: one per top-level bullet (nested bullets stay with their parent), rendered markdown,
+  tag chips, short date, task checkbox. Click a card to jump to that line.
+- **Order**: one flat stream, newest first, never grouped by day. Date = a
+  `<!-- chuk:YYYY-MM-DDTHH:mm -->` marker if present (hidden on the card), else the nearest date
+  heading above, else an inline `📅 2026-12-16` / `2026-12-16`, else the file's modified time.
 - **Filter**: search box plus tag chips (multi-select, AND; `#a` also matches `#a/b`).
-- **Quick add**: the box at the top of the feed or the command **Chuk it**. Inserts
-  `- text <!-- chuk:YYYY-MM-DDTHH:mm -->` as the first list item of the Chuk note: one flat
-  list, newest first, no date headings. The feed is a single stream, never grouped by day.
+- **Performance**: one scan when the feed first opens (files with no list items per Obsidian's
+  metadata cache are skipped), a per-file cache, then only changed files are re-parsed.
 
 ## Develop
 

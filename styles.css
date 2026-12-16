@@ -20,57 +20,42 @@
 	gap: 6px;
 }
 
-/* Quick add */
-.chuk-add {
+.chuk-toprow {
 	display: flex;
-	align-items: flex-end;
-	gap: 4px;
-	background: var(--background-primary);
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--chuk-radius);
-	padding: 4px 4px 4px 10px;
-	transition: border-color 120ms ease, box-shadow 120ms ease;
+	align-items: center;
+	gap: 6px;
 }
-.chuk-add:focus-within {
-	border-color: var(--interactive-accent);
-	box-shadow: 0 0 0 2px hsla(var(--interactive-accent-hsl), 0.18);
-}
-.chuk-add-input {
-	flex: 1;
-	resize: none;
-	border: none !important;
-	box-shadow: none !important;
-	background: transparent !important;
-	padding: 4px 0 !important;
-	min-height: 0;
-	font-size: var(--font-ui-small);
-	line-height: 1.4;
-	color: var(--text-normal);
-}
-.chuk-icon-btn {
+.chuk-scope-btn {
 	flex: none;
 	width: 26px;
-	height: 26px;
+	height: 26px !important;
 	padding: 0 !important;
 	border-radius: 50% !important;
-	background: var(--interactive-accent) !important;
-	color: var(--text-on-accent) !important;
+	background: var(--background-primary) !important;
+	color: var(--text-muted) !important;
+	border: 1px solid var(--background-modifier-border) !important;
 	box-shadow: none !important;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	cursor: pointer;
 }
-.chuk-icon-btn:hover {
-	background: var(--interactive-accent-hover) !important;
+.chuk-scope-btn:hover {
+	color: var(--text-normal) !important;
 }
-.chuk-icon-btn svg {
-	width: 14px;
-	height: 14px;
+.chuk-scope-btn.is-active {
+	background: hsla(var(--interactive-accent-hsl), 0.16) !important;
+	color: var(--text-accent) !important;
+	border-color: hsla(var(--interactive-accent-hsl), 0.45) !important;
+}
+.chuk-scope-btn svg {
+	width: 13px;
+	height: 13px;
 }
 
 /* Search */
 .chuk-search {
+	flex: 1;
 	position: relative;
 	display: flex;
 	align-items: center;
@@ -280,18 +265,4 @@
 	max-width: 90px;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-
-/* Modal */
-.chuk-modal .chuk-modal-input {
-	width: 100%;
-	resize: vertical;
-	min-height: 70px;
-	border-radius: var(--radius-m, 8px);
-	font-size: var(--font-ui-medium);
-}
-.chuk-modal .chuk-modal-actions {
-	display: flex;
-	justify-content: flex-end;
-	margin-top: 8px;
 }

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
 	extractTags,
-	marker,
-	prependChuk,
 	stripMarkers,
 	filterChuks,
 	headingDate,
@@ -168,9 +166,6 @@ describe("sort and filter", () => {
 describe("chuk marker (quick add)", () => {
 	const at = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo - 1, d, h, mi).getTime();
 
-	it("marker formats local time", () => {
-		expect(marker(new Date(2026, 11, 16, 9, 5))).toBe("<!-- chuk:2026-12-16T09:05 -->");
-	});
 
 	it("marker date wins over heading, inline and mtime; marker is stripped from text", () => {
 		const md = [
@@ -203,34 +198,5 @@ describe("chuk marker (quick add)", () => {
 	it("same-minute quick adds: the top one is newest", () => {
 		const md = ["- second <!-- chuk:2026-12-16T13:45 -->", "- first <!-- chuk:2026-12-16T13:45 -->"].join("\n");
 		expect(sortChuks(parseChuks(md, "x.md", MTIME)).map((c) => c.text)).toEqual(["second", "first"]);
-	});
-});
-
-describe("prependChuk", () => {
-	const S = "<!-- chuk:2026-12-16T13:45 -->";
-	it("empty file: just the bullet, no headings", () => {
-		expect(prependChuk("", "hello", S)).toBe(`- hello ${S}\n`);
-	});
-	it("file with only a title: bullet after it", () => {
-		expect(prependChuk("# Chuk\n\n", "hello", S)).toBe(`# Chuk\n\n- hello ${S}\n`);
-	});
-	it("inserts as the first list item, newest first, flat", () => {
-		const src = "# Chuk\n\n- older\n  - child\n- oldest\n";
-		expect(prependChuk(src, "new", S)).toBe(`# Chuk\n\n- new ${S}\n- older\n  - child\n- oldest\n`);
-	});
-	it("never writes a date heading", () => {
-		const out = prependChuk("- a\n", "b", S);
-		expect(out).not.toMatch(/^#/m);
-	});
-	it("skips frontmatter and code blocks when finding the first list item", () => {
-		const src = "---\nx: 1\n---\n```\n- code\n```\n- real\n";
-		expect(prependChuk(src, "new", S)).toBe(`---\nx: 1\n---\n\`\`\`\n- code\n\`\`\`\n- new ${S}\n- real\n`);
-	});
-	it("multi-line text: marker on the first line, rest indented, round-trips", () => {
-		const out = prependChuk("- a\n", "x\ny", S);
-		expect(out).toBe(`- x ${S}\n  y\n- a\n`);
-		const cs = sortChuks(parseChuks(out, "Chuk.md", MTIME));
-		expect(cs[0].text).toBe("x\ny");
-		expect(cs[0].dateSource).toBe("marker");
 	});
 });

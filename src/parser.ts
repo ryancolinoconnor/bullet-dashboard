@@ -3,7 +3,7 @@
 
 export type DateSource = "marker" | "heading" | "inline" | "mtime";
 
-/** Quick-add timestamp marker: <!-- chuk:2026-12-16T13:45 --> */
+/** Optional timestamp marker on a bullet (wins over other dates): <!-- chuk:2026-12-16T13:45 --> */
 const MARKER_RE = /[ \t]*<!--\s*chuk:(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})\s*-->/;
 const MARKER_RE_G = new RegExp(MARKER_RE.source, "g");
 
@@ -19,12 +19,6 @@ export function markerDate(text: string): number | null {
 /** Remove chuk markers so cards don't show them. */
 export function stripMarkers(text: string): string {
 	return text.replace(MARKER_RE_G, "");
-}
-
-/** Format a local time as the marker comment. */
-export function marker(d: Date): string {
-	const p = (n: number) => String(n).padStart(2, "0");
-	return `<!-- chuk:${ymd(d)}T${p(d.getHours())}:${p(d.getMinutes())} -->`;
 }
 
 export interface Chuk {
@@ -389,46 +383,4 @@ export function toggleTaskLine(line: string): string | null {
 	if (!m) return null;
 	const next = m[2] === " " ? "x" : " ";
 	return m[1] + "[" + next + "]" + line.slice(m[0].length);
-}
-
-/** Format a local date as YYYY-MM-DD. */
-export function ymd(d: Date): string {
-	const p = (n: number) => String(n).padStart(2, "0");
-	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-/** Turn free text into a bullet: "- first line" plus indented continuation lines. */
-export function toBullet(text: string): string {
-	const lines = text.replace(/\r\n?/g, "\n").trim().split("\n");
-	const first = lines[0].replace(/^([-*+]|\d{1,9}[.)])[ \t]+/, "");
-	return ["- " + first, ...lines.slice(1).map((l) => (l.trim() ? "  " + l : ""))].join("\n");
-}
-
-/**
- * Insert `- text <!-- chuk:... -->` as the first top-level list item of the file
- * (flat list, newest first). Never writes headings. If the file has no list yet,
- * the bullet goes at the end of the file.
- */
-export function prependChuk(content: string, text: string, stamp: string): string {
-	const bulletLines = toBullet(text).split("\n");
-	bulletLines[0] = bulletLines[0].replace(/\s+$/, "") + " " + stamp;
-	const lines = content.replace(/\r\n?/g, "\n").split("\n");
-	let i = 0;
-	if (lines[0] === "---") {
-		const close = lines.indexOf("---", 1);
-		if (close > 0) i = close + 1;
-	}
-	let inFence = false;
-	for (; i < lines.length; i++) {
-		const l = lines[i];
-		if (FENCE_RE.test(l)) {
-			inFence = !inFence;
-			continue;
-		}
-		if (!inFence && LIST_RE.test(l)) {
-			return [...lines.slice(0, i), ...bulletLines, ...lines.slice(i)].join("\n");
-		}
-	}
-	const body = content.replace(/\s+$/, "");
-	return (body.length ? body + "\n\n" : "") + bulletLines.join("\n") + "\n";
 }
