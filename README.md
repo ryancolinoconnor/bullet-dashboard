@@ -5,8 +5,9 @@ Every bullet is a little card. Bullet Dashboard shows each top-level bullet in y
 searchable feed. Flip to **Tasks** to see just your tasks, and sort by **newest date** or
 **last edited**.
 
-It is read-only: it never creates notes or adds text. The only edit it makes is ticking a
-task checkbox on the source line.
+It only writes in two places: ticking a task checkbox on the source line, and the
+**Add a thought** box, which appends what you type to today's daily note. It never changes or
+deletes existing text.
 
 > Renamed from "Chuk" in 0.6.0. The plugin id changed from `chuk` to `bullet-dashboard`, so
 > settings from the old id don't carry over: set your card sources again, then you can
@@ -23,6 +24,14 @@ task checkbox on the source line.
 
 ## Features
 
+- **Add a thought**: a second input under search. Type and press Enter: `- your text` is
+  appended as a new bullet at the end of today's daily note, and the new card jumps to the top
+  of the feed. The note's folder, date format and template come from the core **Daily notes**
+  plugin settings (default format `YYYY-MM-DD` at the vault root). If today's note doesn't
+  exist it is created, from the template if one is set (`{{title}}`, `{{date}}`, `{{time}}`,
+  `{{date:FMT}}` are filled in). The write is an atomic append via `vault.process`, adding a
+  newline first only if the note doesn't end with one. The box is cleared and keeps focus, so
+  you can keep typing. Esc clears it.
 - **Header**: search box, a current-note button, and one row of small toggles:
   - **All / Tasks**: Tasks shows only task bullets, with **Open / Done / Any** next to it.
   - **Newest / Edited**: sort by the card's date or by when you last edited it.
@@ -61,7 +70,7 @@ task checkbox on the source line.
   `file:name`, `source:label`, `is:task` / `is:done` / `is:open`, and `-term` to exclude. The
   box shows the match count; Esc clears it.
 - **Commands**: *Open feed in sidebar*, *Open feed in new tab* (cards flow into a grid there),
-  *Search* (bind a hotkey), *Show tasks*, *Show all cards*, *Toggle sort (newest date / last
+  *Focus search* and *Focus add* (bind hotkeys), *Show tasks*, *Show all cards*, *Toggle sort (newest date / last
   edited)*, *Toggle current note only*.
 - **Compact cards** (setting, on by default): long bullets are clipped to a few lines.
 - **Performance**: one scan when the feed first opens (files with no list items per Obsidian's

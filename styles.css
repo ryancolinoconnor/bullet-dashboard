@@ -93,6 +93,48 @@
 	font-variant-numeric: tabular-nums;
 }
 
+/* Add a thought (appends to today's daily note) */
+.bd-add {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.bd-add-icon {
+	position: absolute;
+	left: 10px;
+	display: inline-flex;
+	color: var(--text-faint);
+	pointer-events: none;
+	transition: color 120ms ease;
+}
+.bd-add-icon svg {
+	width: 14px;
+	height: 14px;
+}
+.bd-add:focus-within .bd-add-icon {
+	color: var(--text-accent);
+}
+.bd-add-input {
+	width: 100%;
+	height: 30px !important;
+	padding-left: 30px !important;
+	border-radius: 10px !important;
+	font-size: var(--font-ui-small) !important;
+	background: transparent !important;
+	border: 1px dashed var(--background-modifier-border) !important;
+	box-shadow: none !important;
+	transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+.bd-add-input:focus {
+	border-style: solid !important;
+	border-color: var(--bd-accent-mid) !important;
+	background: var(--background-primary) !important;
+	box-shadow: 0 0 0 3px var(--bd-accent-soft) !important;
+}
+.bd-add.is-busy .bd-add-input {
+	opacity: 0.6;
+}
+
 /* Round icon button (current note only) */
 .bd-scope-btn {
 	flex: none;

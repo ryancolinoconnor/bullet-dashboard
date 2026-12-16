@@ -13,10 +13,12 @@ import {
 	setIcon,
 	Setting,
 	TFile,
+	TFolder,
 	WorkspaceLeaf,
 } from "obsidian";
 import { ChukIndex } from "./chukIndex";
 import { badgeFor, CardMode, CardRule, DEFAULT_RULES, normFolder, parseByMode, ruleFor } from "./cards";
+import { appendBullet, bulletText, DailyOptions, dailyNotePath, fillTemplate, templatePath } from "./daily";
 import { EditStamps } from "./editStamps";
 import { Chuk, filterChuks, SortMode, TaskView, toggleTaskLine } from "./parser";
 
@@ -106,7 +108,8 @@ export default class BulletDashboardPlugin extends Plugin {
 		this.addCommand({ id: "open-feed", name: "Open feed in sidebar", callback: () => this.activateView("sidebar") });
 		this.addCommand({ id: "open-feed-tab", name: "Open feed in new tab", callback: () => this.activateView("tab") });
 		// Shown as "Bullet Dashboard: Search"; bind a hotkey in Settings > Hotkeys.
-		this.addCommand({ id: "search", name: "Search", callback: () => this.activateView("existing") });
+		this.addCommand({ id: "search", name: "Focus search", callback: () => this.activateView("existing", "search") });
+		this.addCommand({ id: "focus-add", name: "Focus add", callback: () => this.activateView("existing", "add") });
 		this.addCommand({
 			id: "toggle-current-note",
 			name: "Toggle current note only",
@@ -223,7 +226,7 @@ export default class BulletDashboardPlugin extends Plugin {
 	async setView(patch: Partial<Pick<BulletDashboardSettings, "view" | "taskFilter" | "sort">>, reveal = false) {
 		Object.assign(this.settings, patch);
 		await this.saveSettings(false);
-		if (reveal) await this.activateView("existing", false);
+		if (reveal) await this.activateView("existing", "none");
 	}
 
 	async showTasks() {
@@ -323,6 +326,85 @@ export default class BulletDashboardPlugin extends Plugin {
 		}
 	}
 
+	/** Cards just added from the input float to the top of the feed for a while. */
+	recentAdds: { path: string; text: string; at: number }[] = [];
+
+	private dailyOptions(): DailyOptions {
+		// Core Daily Notes plugin settings (not part of the public API).
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const opts = (this.app as any).internalPlugins?.getPluginById?.("daily-notes")?.instance?.options;
+		return opts && typeof opts === "object" ? opts : {};
+	}
+
+	private async ensureFolder(path: string) {
+		const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+		if (!dir) return;
+		let cur = "";
+		for (const part of dir.split("/")) {
+			cur = cur ? cur + "/" + part : part;
+			const f = this.app.vault.getAbstractFileByPath(cur);
+			if (f instanceof TFolder) continue;
+			if (f) throw new Error(`${cur} is a file, not a folder`);
+			try {
+				await this.app.vault.createFolder(cur);
+			} catch (e) {
+				if (!(this.app.vault.getAbstractFileByPath(cur) instanceof TFolder)) throw e;
+			}
+		}
+	}
+
+	/** Today's daily note, created (from the template, if set) when missing. */
+	async todayNote(): Promise<TFile> {
+		const opts = this.dailyOptions();
+		const now = moment();
+		const path = normalizePath(dailyNotePath(opts, (f) => now.format(f)));
+		const existing = this.app.vault.getAbstractFileByPath(path);
+		if (existing instanceof TFile) return existing;
+		if (existing) throw new Error(`${path} is a folder`);
+		let body = "";
+		const tp = templatePath(opts);
+		if (tp) {
+			const t = this.app.vault.getAbstractFileByPath(normalizePath(tp));
+			if (t instanceof TFile) {
+				const title = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+				body = fillTemplate(await this.app.vault.read(t), title, (f) => now.format(f), opts.format?.trim() || "YYYY-MM-DD");
+			} else {
+				new Notice(`Bullet Dashboard: daily note template ${tp} not found; creating an empty note.`);
+			}
+		}
+		await this.ensureFolder(path);
+		try {
+			return await this.app.vault.create(path, body);
+		} catch (e) {
+			// Someone (sync, Daily Notes) created it a moment ago: use theirs, never overwrite.
+			const f = this.app.vault.getAbstractFileByPath(path);
+			if (f instanceof TFile) return f;
+			throw e;
+		}
+	}
+
+	/** Append "- text" to the end of today's daily note. Returns false if nothing was added. */
+	async addToDaily(input: string): Promise<boolean> {
+		const text = bulletText(input);
+		if (!text) return false;
+		try {
+			const file = await this.todayNote();
+			await this.app.vault.process(file, (data) => appendBullet(data, text));
+			this.recentAdds = this.recentAdds.filter((r) => Date.now() - r.at < 10 * 60_000);
+			this.recentAdds.push({ path: file.path, text, at: Date.now() });
+			if (this.index.built) {
+				await this.index.update(file);
+				if (this.stamps.dirty) this.saveStampsSoon();
+			}
+			this.refreshViews();
+			return true;
+		} catch (err) {
+			console.error("Bullet Dashboard: couldn't add to daily note", err);
+			new Notice("Bullet Dashboard: couldn't add to today's daily note (see console).");
+			return false;
+		}
+	}
+
 	refreshViews() {
 		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_BD)) {
 			const v = leaf.view;
@@ -331,10 +413,10 @@ export default class BulletDashboardPlugin extends Plugin {
 	}
 
 	/**
-	 * Show the feed and focus its search box.
+	 * Show the feed and focus its search box (or the add box, or nothing).
 	 * "existing": reuse an open feed (sidebar or tab), else open in the sidebar.
 	 */
-	async activateView(where: "sidebar" | "tab" | "existing", focusSearch = true) {
+	async activateView(where: "sidebar" | "tab" | "existing", focus: "search" | "add" | "none" = "search") {
 		const { workspace } = this.app;
 		let leaf: WorkspaceLeaf | null = null;
 		if (where === "tab") {
@@ -354,7 +436,10 @@ export default class BulletDashboardPlugin extends Plugin {
 		await workspace.revealLeaf(leaf);
 		workspace.setActiveLeaf(leaf, { focus: true });
 		const v = leaf.view;
-		if (v instanceof BulletDashboardView && focusSearch) v.focusSearch();
+		if (v instanceof BulletDashboardView) {
+			if (focus === "search") v.focusSearch();
+			else if (focus === "add") v.focusAdd();
+		}
 	}
 }
 
@@ -402,6 +487,7 @@ class BulletDashboardView extends ItemView {
 	private pending = false;
 	private lastMode = "";
 	private searchEl!: HTMLInputElement;
+	private addEl!: HTMLInputElement;
 	private countEl!: HTMLElement;
 	private frame = 0;
 	private renderGen = 0;
@@ -467,6 +553,38 @@ class BulletDashboardView extends ItemView {
 		});
 		this.updateScopeBtn();
 
+		// Second cursor: type a thought, Enter appends it to today's daily note.
+		const add = top.createDiv({ cls: "bd-add" });
+		setIcon(add.createSpan({ cls: "bd-add-icon" }), "plus");
+		const aInput = add.createEl("input", {
+			type: "text",
+			cls: "bd-add-input",
+			attr: { placeholder: "Add a thought…", "aria-label": "Add a bullet to today's daily note", enterkeyhint: "send" },
+		});
+		this.addEl = aInput;
+		let adding = false;
+		aInput.addEventListener("keydown", (e) => {
+			if (e.key === "Escape" && aInput.value) {
+				e.preventDefault();
+				e.stopPropagation();
+				aInput.value = "";
+				return;
+			}
+			if (e.key !== "Enter" || e.isComposing || adding) return;
+			e.preventDefault();
+			const value = aInput.value;
+			if (!bulletText(value)) return;
+			adding = true;
+			add.addClass("is-busy");
+			aInput.value = ""; // clear at once; restored if the write fails
+			void this.plugin.addToDaily(value).then((ok) => {
+				adding = false;
+				add.removeClass("is-busy");
+				if (!ok && !aInput.value) aInput.value = value;
+				aInput.focus();
+			});
+		});
+
 		this.controlsEl = top.createDiv({ cls: "bd-controls" });
 		this.renderControls();
 
@@ -492,6 +610,11 @@ class BulletDashboardView extends ItemView {
 
 		await this.reload();
 		if (this.app.workspace.getActiveViewOfType(BulletDashboardView) === this) this.focusSearch();
+	}
+
+	focusAdd() {
+		if (!this.addEl) return;
+		window.setTimeout(() => this.addEl.focus(), 0);
 	}
 
 	focusSearch() {
@@ -646,6 +769,24 @@ class BulletDashboardView extends ItemView {
 		}
 	}
 
+	/** Move cards just added from the input to the top (newest add first). */
+	private floatRecent(items: Chuk[]): Chuk[] {
+		const recent = this.plugin.recentAdds;
+		if (!recent.length) return items;
+		const rank = new Map<string, number>();
+		recent.forEach((r, i) => rank.set(r.path + "\u0000" + r.text, i));
+		const top: [number, Chuk][] = [];
+		const rest: Chuk[] = [];
+		for (const c of items) {
+			const r = rank.get(c.path + "\u0000" + c.text);
+			if (r !== undefined) top.push([r, c]);
+			else rest.push(c);
+		}
+		if (!top.length) return items;
+		top.sort((a, b) => b[0] - a[0]);
+		return [...top.map((t) => t[1]), ...rest];
+	}
+
 	private renderList() {
 		if (this.renderScope) this.removeChild(this.renderScope);
 		this.renderScope = this.addChild(new Component());
@@ -657,7 +798,7 @@ class BulletDashboardView extends ItemView {
 		list.toggleClass("is-compact", this.plugin.settings.compact);
 		const s = this.plugin.settings;
 		const tasks = s.view === "tasks" ? s.taskFilter : null;
-		const items = filterChuks(this.chuks, { query: this.query, tags: this.selected, tasks });
+		const items = this.floatRecent(filterChuks(this.chuks, { query: this.query, tags: this.selected, tasks }));
 		const filtered = !!this.query.trim() || this.selected.length > 0 || !!tasks;
 		this.countEl?.setText(
 			filtered ? `${items.length.toLocaleString()} / ${this.chuks.length.toLocaleString()}` : this.chuks.length.toLocaleString(),
