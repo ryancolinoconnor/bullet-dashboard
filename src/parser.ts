@@ -39,6 +39,9 @@ export interface Chuk {
 	/** Epoch ms (local midnight for parsed dates, mtime otherwise). */
 	date: number;
 	dateSource: DateSource;
+	/** Lowercased text and tags, precomputed so filtering 30k+ chuks per keystroke stays instant. */
+	lower: string;
+	tagsLower: string[];
 }
 
 const LIST_RE = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
@@ -323,13 +326,16 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 			dateSource = "mtime";
 		}
 
+		const tags = extractTags(text);
 		chuks.push({
 			path,
 			line: start,
 			endLine: end,
 			rawLine: line,
 			text,
-			tags: extractTags(text),
+			tags,
+			lower: text.toLowerCase(),
+			tagsLower: tags.map((t) => t.toLowerCase()),
 			task,
 			date,
 			dateSource,
@@ -354,27 +360,88 @@ export function sortChuks(chuks: Chuk[]): Chuk[] {
 
 export interface Filter {
 	query: string;
+	/** Tags selected with the chips (AND). */
 	tags: string[];
 }
 
+export type IsFlag = "task" | "done" | "open";
+
+export interface Term {
+	kind: "word" | "tag" | "path" | "file" | "is";
+	value: string;
+	negate: boolean;
+}
+
+/** Split a query into terms, honouring "quoted phrases" and key:"quoted values". */
+export function parseQuery(query: string): Term[] {
+	const terms: Term[] = [];
+	const re = /(-?)(?:([a-z]+):)?(?:"([^"]*)"?|(\S+))/gi;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(query))) {
+		const negate = m[1] === "-";
+		const key = (m[2] ?? "").toLowerCase();
+		let value = (m[3] ?? m[4] ?? "").toLowerCase();
+		if (!value && !key) continue;
+		let kind: Term["kind"] = "word";
+		if (key === "path" || key === "folder") kind = "path";
+		else if (key === "file") kind = "file";
+		else if (key === "tag") kind = "tag";
+		else if (key === "is" && (value === "task" || value === "done" || value === "open")) kind = "is";
+		else if (key) value = key + ":" + value; // unknown key: search it literally
+		if (kind === "word" && value.startsWith("#") && value.length > 1 && m[3] === undefined) {
+			kind = "tag";
+			value = value.slice(1);
+		}
+		if (kind === "tag") value = value.replace(/^#/, "").replace(/\/+$/, "");
+		if (kind === "path") value = value.replace(/^\/+/, "");
+		if (!value) continue;
+		terms.push({ kind, value, negate });
+	}
+	return terms;
+}
+
+function hasTag(c: Chuk, tag: string): boolean {
+	// A nested tag (#a/b) also satisfies its parent (#a).
+	for (const h of c.tagsLower) if (h === tag || h.startsWith(tag + "/")) return true;
+	return false;
+}
+
+function baseName(path: string): string {
+	const slash = path.lastIndexOf("/");
+	return path.slice(slash + 1).replace(/\.md$/i, "").toLowerCase();
+}
+
+function matchTerm(c: Chuk, t: Term): boolean {
+	switch (t.kind) {
+		case "word":
+			return c.lower.includes(t.value);
+		case "tag":
+			return hasTag(c, t.value);
+		case "path":
+			return c.path.toLowerCase().includes(t.value);
+		case "file":
+			return baseName(c.path).includes(t.value);
+		case "is":
+			if (t.value === "task") return c.task !== null;
+			if (t.value === "done") return !!c.task?.checked;
+			return !!c.task && !c.task.checked;
+	}
+}
+
+/**
+ * Case-insensitive; every term must match (AND). Supports words, "phrases", #tag / tag:x,
+ * path:folder, file:name, is:task / is:done / is:open, and -term to exclude.
+ */
 export function filterChuks(chuks: Chuk[], filter: Filter): Chuk[] {
-	const q = filter.query.trim().toLowerCase();
-	const words = q ? q.split(/\s+/) : [];
-	const want = filter.tags.map((t) => t.toLowerCase());
-	return chuks.filter((c) => {
-		if (want.length) {
-			const have = c.tags.map((t) => t.toLowerCase());
-			// AND across selected tags; a nested tag (#a/b) also satisfies its parent (#a).
-			for (const w of want) {
-				if (!have.some((h) => h === w || h.startsWith(w + "/"))) return false;
-			}
-		}
-		if (words.length) {
-			const hay = c.text.toLowerCase();
-			for (const w of words) if (!hay.includes(w)) return false;
-		}
-		return true;
-	});
+	const terms = parseQuery(filter.query);
+	for (const t of filter.tags) terms.push({ kind: "tag", value: t.toLowerCase(), negate: false });
+	if (!terms.length) return chuks;
+	const out: Chuk[] = [];
+	outer: for (const c of chuks) {
+		for (const t of terms) if (matchTerm(c, t) === t.negate) continue outer;
+		out.push(c);
+	}
+	return out;
 }
 
 /** Toggle the checkbox on a task line. Returns null if the line is not a task. */

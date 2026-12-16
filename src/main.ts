@@ -29,6 +29,7 @@ interface ChukSettings {
 	exclude: string;
 	pageSize: number;
 	currentNoteOnly: boolean;
+	compact: boolean;
 }
 
 const DEFAULT_SETTINGS: ChukSettings = {
@@ -36,8 +37,9 @@ const DEFAULT_SETTINGS: ChukSettings = {
 	notePath: "Chuk.md",
 	folderPath: "",
 	exclude: "",
-	pageSize: 150,
+	pageSize: 100,
 	currentNoteOnly: false,
+	compact: true,
 };
 
 /**
@@ -67,8 +69,11 @@ export default class ChukPlugin extends Plugin {
 		});
 
 		this.registerView(VIEW_TYPE_CHUK, (leaf) => new ChukView(leaf, this));
-		this.addRibbonIcon("sticky-note", "Open Chuk feed", () => this.activateView());
-		this.addCommand({ id: "open-feed", name: "Open Chuk feed", callback: () => this.activateView() });
+		this.addRibbonIcon("sticky-note", "Open Chuk feed", () => this.activateView("sidebar"));
+		this.addCommand({ id: "open-feed", name: "Open feed in sidebar", callback: () => this.activateView("sidebar") });
+		this.addCommand({ id: "open-feed-tab", name: "Open feed in new tab", callback: () => this.activateView("tab") });
+		// Shown as "Chuk: Search"; bind a hotkey in Settings > Hotkeys.
+		this.addCommand({ id: "search", name: "Search", callback: () => this.activateView("existing") });
 		this.addCommand({
 			id: "toggle-current-note",
 			name: "Toggle current note only",
@@ -237,15 +242,31 @@ export default class ChukPlugin extends Plugin {
 		}
 	}
 
-	async activateView() {
+	/**
+	 * Show the feed and focus its search box.
+	 * "existing": reuse an open feed (sidebar or tab), else open in the sidebar.
+	 */
+	async activateView(where: "sidebar" | "tab" | "existing") {
 		const { workspace } = this.app;
-		let leaf: WorkspaceLeaf | null = workspace.getLeavesOfType(VIEW_TYPE_CHUK)[0] ?? null;
-		if (!leaf) {
-			leaf = workspace.getRightLeaf(false);
-			if (!leaf) return;
+		let leaf: WorkspaceLeaf | null = null;
+		if (where === "tab") {
+			leaf = workspace.getLeaf("tab");
+		} else {
+			const open = workspace.getLeavesOfType(VIEW_TYPE_CHUK);
+			leaf =
+				where === "existing"
+					? open[0] ?? null
+					: open.find((l) => l.getRoot() === workspace.rightSplit || l.getRoot() === workspace.leftSplit) ?? null;
+			if (!leaf) leaf = workspace.getRightLeaf(false);
+		}
+		if (!leaf) return;
+		if (leaf.view.getViewType() !== VIEW_TYPE_CHUK) {
 			await leaf.setViewState({ type: VIEW_TYPE_CHUK, active: true });
 		}
-		workspace.revealLeaf(leaf);
+		await workspace.revealLeaf(leaf);
+		workspace.setActiveLeaf(leaf, { focus: true });
+		const v = leaf.view;
+		if (v instanceof ChukView) v.focusSearch();
 	}
 }
 
@@ -272,6 +293,10 @@ class ChukView extends ItemView {
 	private loading = false;
 	private pending = false;
 	private lastMode = "";
+	private searchEl!: HTMLInputElement;
+	private countEl!: HTMLElement;
+	private frame = 0;
+	private renderGen = 0;
 
 	constructor(leaf: WorkspaceLeaf, plugin: ChukPlugin) {
 		super(leaf);
@@ -302,14 +327,30 @@ class ChukView extends ItemView {
 		const sInput = search.createEl("input", {
 			type: "search",
 			cls: "chuk-search-input",
-			attr: { placeholder: "Search", "aria-label": "Search bullets" },
+			attr: { placeholder: "Search  #tag  path:  file:  is:open", "aria-label": "Search bullets", spellcheck: "false" },
 		});
-		const onSearch = debounce(() => {
+		this.searchEl = sInput;
+		this.countEl = search.createSpan({ cls: "chuk-count" });
+		// Filter on every keystroke; coalesce to one render per animation frame.
+		sInput.addEventListener("input", () => {
 			this.query = sInput.value;
 			this.shown = 0;
-			this.renderList();
-		}, 150, true);
-		sInput.addEventListener("input", onSearch);
+			if (this.frame) cancelAnimationFrame(this.frame);
+			this.frame = requestAnimationFrame(() => {
+				this.frame = 0;
+				this.renderList();
+			});
+		});
+		sInput.addEventListener("keydown", (e) => {
+			if (e.key === "Escape" && sInput.value) {
+				e.preventDefault();
+				e.stopPropagation();
+				sInput.value = "";
+				this.query = "";
+				this.shown = 0;
+				this.renderList();
+			}
+		});
 
 		this.scopeBtn = row.createEl("button", { cls: "chuk-scope-btn" });
 		setIcon(this.scopeBtn, "file-text");
@@ -339,9 +380,19 @@ class ChukView extends ItemView {
 		);
 
 		await this.reload();
+		if (this.app.workspace.getActiveViewOfType(ChukView) === this) this.focusSearch();
+	}
+
+	focusSearch() {
+		if (!this.searchEl) return;
+		window.setTimeout(() => {
+			this.searchEl.focus();
+			this.searchEl.select();
+		}, 0);
 	}
 
 	async onClose() {
+		if (this.frame) cancelAnimationFrame(this.frame);
 		this.renderScope?.unload();
 		this.renderScope = null;
 	}
@@ -440,10 +491,16 @@ class ChukView extends ItemView {
 		if (this.renderScope) this.removeChild(this.renderScope);
 		this.renderScope = this.addChild(new Component());
 		const scope = this.renderScope;
+		const gen = ++this.renderGen;
 
 		const list = this.listEl;
 		list.empty();
+		list.toggleClass("is-compact", this.plugin.settings.compact);
 		const items = filterChuks(this.chuks, { query: this.query, tags: this.selected });
+		const filtered = !!this.query.trim() || this.selected.length > 0;
+		this.countEl?.setText(
+			filtered ? `${items.length.toLocaleString()} / ${this.chuks.length.toLocaleString()}` : this.chuks.length.toLocaleString(),
+		);
 		if (!items.length) {
 			list.createDiv({ cls: "chuk-empty", text: this.chuks.length ? "No bullets match." : this.emptyText });
 			return;
@@ -451,14 +508,31 @@ class ChukView extends ItemView {
 		const page = this.plugin.settings.pageSize || 150;
 		this.shown = Math.min(Math.max(this.shown, page), items.length);
 		const showPaths = !this.plugin.settings.currentNoteOnly && this.plugin.settings.source !== "note";
-		for (const c of items.slice(0, this.shown)) this.renderCard(list, c, scope, showPaths);
-		if (items.length > this.shown) {
-			const more = list.createEl("button", { cls: "chuk-more", text: `Show more (${items.length - this.shown})` });
-			more.addEventListener("click", () => {
+		const todo = items.slice(0, this.shown);
+
+		// Paint the first screenful now, the rest over the next frames, so typing never waits.
+		const FIRST = 24;
+		const CHUNK = 40;
+		const more = items.length > this.shown ? items.length - this.shown : 0;
+		const addMore = () => {
+			if (!more) return;
+			const btn = list.createEl("button", { cls: "chuk-more", text: `Show more (${more.toLocaleString()})` });
+			btn.addEventListener("click", () => {
 				this.shown += page;
 				this.renderList();
 			});
-		}
+		};
+		for (const c of todo.slice(0, FIRST)) this.renderCard(list, c, scope, showPaths);
+		let i = FIRST;
+		const step = () => {
+			if (gen !== this.renderGen) return;
+			const end = Math.min(i + CHUNK, todo.length);
+			for (; i < end; i++) this.renderCard(list, todo[i], scope, showPaths);
+			if (i < todo.length) requestAnimationFrame(step);
+			else addMore();
+		};
+		if (i < todo.length) requestAnimationFrame(step);
+		else addMore();
 	}
 
 	private renderCard(list: HTMLElement, c: Chuk, scope: Component, showPath: boolean) {
@@ -478,7 +552,10 @@ class ChukView extends ItemView {
 			});
 		}
 		const body = row.createDiv({ cls: "chuk-body markdown-rendered" });
-		void MarkdownRenderer.render(this.app, c.text, body, c.path, scope);
+		void MarkdownRenderer.render(this.app, c.text, body, c.path, scope).then(() => {
+			if (!this.plugin.settings.compact) return;
+			requestAnimationFrame(() => body.toggleClass("is-clipped", body.scrollHeight > body.clientHeight + 1));
+		});
 
 		const meta = card.createDiv({ cls: "chuk-meta" });
 		const tagsEl = meta.createDiv({ cls: "chuk-card-tags" });
@@ -580,6 +657,16 @@ class ChukSettingTab extends PluginSettingTab {
 			.setName("Current note only")
 			.setDesc("Show only the bullets of the note you're looking at. Same as the file button in the feed.")
 			.addToggle((t) => t.setValue(s.currentNoteOnly).onChange((v) => void this.plugin.setCurrentNoteOnly(v)));
+
+		new Setting(containerEl)
+			.setName("Compact cards")
+			.setDesc("Clip long bullets to a few lines so more cards fit on screen.")
+			.addToggle((t) =>
+				t.setValue(s.compact).onChange(async (v) => {
+					s.compact = v;
+					await this.plugin.saveSettings(false);
+				}),
+			);
 
 		new Setting(containerEl).setName("Cards per page").addText((t) =>
 			t.setValue(String(s.pageSize)).onChange(async (v) => {

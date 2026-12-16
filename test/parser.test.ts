@@ -3,6 +3,7 @@ import {
 	extractTags,
 	stripMarkers,
 	filterChuks,
+	parseQuery,
 	headingDate,
 	inlineDate,
 	parseChuks,
@@ -198,5 +199,53 @@ describe("chuk marker (quick add)", () => {
 	it("same-minute quick adds: the top one is newest", () => {
 		const md = ["- second <!-- chuk:2026-12-16T13:45 -->", "- first <!-- chuk:2026-12-16T13:45 -->"].join("\n");
 		expect(sortChuks(parseChuks(md, "x.md", MTIME)).map((c) => c.text)).toEqual(["second", "first"]);
+	});
+});
+
+describe("search query", () => {
+	const files: Record<string, string> = {
+		"Projects/Garden/plan.md": "- Buy Tomato seeds #garden/veg\n- [ ] water the beds #garden\n- [x] order compost",
+		"Journal/2026-12-16.md": "- tomato soup recipe #food\n- [ ] call mum about Christmas",
+	};
+	const all = Object.entries(files).flatMap(([p, c]) => parseChuks(c, p, MTIME));
+	const q = (query: string, tags: string[] = []) => filterChuks(all, { query, tags }).map((c) => c.text.split(" ").slice(0, 2).join(" "));
+
+	it("parses tokens, quotes and negation", () => {
+		expect(parseQuery('Tomato #Garden path:"Projects/Gar" file:plan is:open -soup "the beds" foo:bar')).toEqual([
+			{ kind: "word", value: "tomato", negate: false },
+			{ kind: "tag", value: "garden", negate: false },
+			{ kind: "path", value: "projects/gar", negate: false },
+			{ kind: "file", value: "plan", negate: false },
+			{ kind: "is", value: "open", negate: false },
+			{ kind: "word", value: "soup", negate: true },
+			{ kind: "word", value: "the beds", negate: false },
+			{ kind: "word", value: "foo:bar", negate: false },
+		]);
+	});
+	it("is case-insensitive and ANDs all words", () => {
+		expect(q("TOMATO")).toEqual(["Buy Tomato", "tomato soup"]);
+		expect(q("tomato seeds")).toEqual(["Buy Tomato"]);
+		expect(q("tomato nope")).toEqual([]);
+	});
+	it("#tag matches nested tags, combines with chips", () => {
+		expect(q("#garden")).toEqual(["Buy Tomato", "water the"]);
+		expect(q("#garden/veg")).toEqual(["Buy Tomato"]);
+		expect(q("tomato", ["food"])).toEqual(["tomato soup"]);
+		expect(q("tag:food")).toEqual(["tomato soup"]);
+	});
+	it("path: and file:", () => {
+		expect(q("path:projects")).toHaveLength(3);
+		expect(q("path:journal tomato")).toEqual(["tomato soup"]);
+		expect(q("file:2026-12")).toHaveLength(2);
+		expect(q("file:projects")).toEqual([]); // file: is the note name only
+	});
+	it("is:task / is:done / is:open and negation", () => {
+		expect(q("is:task")).toEqual(["water the", "order compost", "call mum"]);
+		expect(q("is:done")).toEqual(["order compost"]);
+		expect(q("is:open")).toEqual(["water the", "call mum"]);
+		expect(q("is:task -is:done -#garden")).toEqual(["call mum"]);
+	});
+	it("empty query returns the same array (no copy)", () => {
+		expect(filterChuks(all, { query: "  ", tags: [] })).toBe(all);
 	});
 });

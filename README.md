@@ -15,7 +15,13 @@ ticking a task checkbox on the source line.
 - **Order**: one flat stream, newest first, never grouped by day. Date = a
   `<!-- chuk:YYYY-MM-DDTHH:mm -->` marker if present (hidden on the card), else the nearest date
   heading above, else an inline `📅 2026-12-16` / `2026-12-16`, else the file's modified time.
-- **Filter**: search box plus tag chips (multi-select, AND; `#a` also matches `#a/b`).
+- **Search** (filters on every keystroke; case-insensitive; every term must match):
+  words, `"exact phrase"`, `#tag` or `tag:x` (`#a` also matches `#a/b`), `path:folder`,
+  `file:name`, `is:task` / `is:done` / `is:open`, and `-term` to exclude. Tag chips add to the
+  filter. The box shows the match count; Esc clears it.
+- **Open**: ribbon icon or "Open feed in sidebar", "Open feed in new tab" (cards flow into a
+  grid there), and **Chuk: Search** (bind a hotkey) to jump straight into the search box.
+- **Compact cards** (setting, on by default): long bullets are clipped to a few lines.
 - **Performance**: one scan when the feed first opens (files with no list items per Obsidian's
   metadata cache are skipped), a per-file cache, then only changed files are re-parsed.
 
