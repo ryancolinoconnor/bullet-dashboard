@@ -18,8 +18,37 @@ describe("excluded folders", () => {
 		expect(excludedBy("voice/deep/sub/memo.md", ex)).toBe("voice");
 		expect(excludedBy("voice-notes/memo.md", ex)).toBeNull();
 		expect(excludedBy("voice.md", ex)).toBeNull();
-		expect(excludedBy("other/voice/memo.md", ex)).toBeNull();
 		expect(excludedBy("Voice/x.md", normExcluded(["/Voice"]))).toBe("voice");
+	});
+
+	it("a bare name matches that folder at any depth; agent-kb never matches agent-kb-old", () => {
+		const ex = normExcluded(["agent-kb"]);
+		expect(excludedBy("agent-kb/note.md", ex)).toBe("agent-kb");
+		expect(excludedBy("Brain/agent-kb/note.md", ex)).toBe("agent-kb");
+		expect(excludedBy("Brain/Agent-KB/deep/sub/note.md", ex)).toBe("agent-kb");
+		expect(excludedBy("Brain/agent-kb-old/note.md", ex)).toBeNull();
+		expect(excludedBy("agent-kb-old/note.md", ex)).toBeNull();
+		expect(excludedBy("Brain/old-agent-kb/note.md", ex)).toBeNull();
+		expect(excludedBy("Brain/agent-kb.md", ex)).toBeNull();
+	});
+
+	it("an entry with a slash is a vault-relative prefix on whole folder names", () => {
+		const ex = normExcluded(["Brain/agent-kb/"]);
+		expect(excludedBy("Brain/agent-kb/note.md", ex)).toBe("brain/agent-kb");
+		expect(excludedBy("Brain/agent-kb/sub/note.md", ex)).toBe("brain/agent-kb");
+		expect(excludedBy("Other/Brain/agent-kb/note.md", ex)).toBeNull();
+		expect(excludedBy("Brain/agent-kb-old/note.md", ex)).toBeNull();
+		expect(excludedBy("agent-kb/note.md", ex)).toBeNull();
+	});
+
+	it("path: reveals a bare-name folder wherever it lives", () => {
+		const cs = [card("Brain/agent-kb/a.md"), card("Brain/agent-kb-old/b.md"), card("Inbox/c.md")];
+		const excluded = normExcluded(["agent-kb"]);
+		const paths = (r: Chuk[]) => r.map((c) => c.path);
+		expect(paths(filterChuks(cs, { query: "", tags: [], excluded }))).toEqual(["Brain/agent-kb-old/b.md", "Inbox/c.md"]);
+		expect(paths(filterChuks(cs, { query: "path:brain/agent-kb/", tags: [], excluded }))).toEqual(["Brain/agent-kb/a.md"]);
+		expect(paths(filterChuks(cs, { query: "path:agent-kb", tags: [], excluded }))).toHaveLength(2);
+		expect(paths(filterChuks(cs, { query: "path:inbox", tags: [], excluded }))).toEqual(["Inbox/c.md"]);
 	});
 
 	it("hides excluded cards from the feed and search, but path: reaches them", () => {

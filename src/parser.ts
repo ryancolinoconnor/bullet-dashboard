@@ -403,17 +403,27 @@ export function normExcluded(folders: string[] | string): string[] {
 	return out;
 }
 
-/** The excluded folder a note lives in (folder itself or a subfolder), or null. Folder-boundary aware. */
+/**
+ * The excluded entry a note lives under, or null. Folder-boundary aware, so "voice" never matches
+ * "voice-notes". An entry with a "/" is a vault-relative path prefix ("Archive/Old"); an entry
+ * without one is a folder name matched at any depth ("agent-kb" hides "Brain/agent-kb/x.md").
+ */
 export function excludedBy(path: string, excluded: string[]): string | null {
 	const p = path.toLowerCase();
-	for (const f of excluded) if (p.startsWith(f + "/")) return f;
+	for (const f of excluded) {
+		if (p.startsWith(f + "/")) return f;
+		if (!f.includes("/") && p.includes("/" + f + "/")) return f;
+	}
 	return null;
 }
 
 /** Does a path: term point at (or into, or is a prefix of) this excluded folder? */
 function reveals(term: string, folder: string): boolean {
 	const t = term.replace(/\/+$/g, "");
-	return !!t && (folder.startsWith(t) || t.startsWith(folder + "/") || t === folder);
+	if (!t) return false;
+	if (folder.startsWith(t) || t.startsWith(folder + "/") || t === folder) return true;
+	// A bare folder name lives at any depth: path:brain/agent-kb or path:brain/agent-kb/sub reveal it.
+	return !folder.includes("/") && t.split("/").slice(1).includes(folder);
 }
 
 /** Cards outside every excluded folder (the base feed, before any search). */

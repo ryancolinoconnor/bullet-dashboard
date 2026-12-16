@@ -42,8 +42,14 @@ deletes existing text.
 - **Source** (settings): the whole vault (default), a folder, or a single note.
 - **Excluded folders** (settings, empty by default): one folder per line, or pick one from the
   autocomplete box under it. Cards in those folders and all their subfolders never show in the
-  feed, search results, tag chips or counts. Matching respects folder boundaries (`voice` hides
-  `voice/…` but not `voice-notes/…`), ignores case and leading/trailing slashes. To look inside
+  feed, search results, tag chips or counts. Two kinds of entry:
+  - a plain name with no `/` (e.g. `agent-kb`) hides every folder with exactly that name, at any
+    depth: `agent-kb/…`, `Notes/agent-kb/…`, `A/B/agent-kb/…`;
+  - an entry with a `/` (e.g. `Archive/Old`) is a path from the vault root and hides only that
+    folder.
+
+  Matching uses whole folder names (`agent-kb` never hides `agent-kb-old/…`, `voice` never hides
+  `voice-notes/…`) and ignores case and leading/trailing slashes. To look inside
   one anyway, search `path:folder` (e.g. `path:voice`); a negated `-path:` doesn't reveal it.
   Changes apply instantly (no re-scan): excluded notes are still indexed, then filtered out
   before search. An old comma-separated exclude list is migrated into this setting.

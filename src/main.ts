@@ -1029,7 +1029,9 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("Excluded folders")
 			.setDesc(
-				"One folder per line. Cards in these folders and their subfolders are hidden from the feed and search. " +
+				"One per line. A plain name (agent-kb) hides every folder with exactly that name, at any depth; " +
+						"a path with a slash (Archive/Old) hides that folder from the vault root. Subfolders are hidden too, " +
+						"and agent-kb never hides agent-kb-old. " +
 					"Search path:folder to see them anyway.",
 			)
 			.addTextArea((t) => {
