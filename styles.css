@@ -422,7 +422,8 @@
 }
 /* Compact: clip long bullets (click the card to read the whole thing in its note). */
 .bd-list.is-compact .bd-body {
-	max-height: 7.5em;
+	/* --bd-max-lines comes from the Card max lines setting; 1.5em per line. */
+	max-height: calc(var(--bd-max-lines, 10) * 1.5em);
 	overflow: hidden;
 }
 .bd-list.is-compact .bd-body.is-expanded {

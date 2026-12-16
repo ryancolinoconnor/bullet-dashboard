@@ -84,7 +84,9 @@ deletes existing text.
 - **Commands**: *Open feed in sidebar*, *Open feed in new tab* (cards flow into a grid there),
   *Focus search* and *Focus add* (bind hotkeys), *Show tasks*, *Show all cards*, *Toggle sort (newest date / last
   edited)*, *Toggle current note only*.
-- **Compact cards** (setting, on by default): long bullets are clipped to a few lines.
+- **Compact cards** (setting, on by default): long bullets are clipped and fade out at the bottom.
+- **Card max lines** (setting, 3–30, default 10): how tall a compact card can get before it is
+  clipped. Long file cards also preview more text when this is higher.
 - **Performance**: one scan when the feed first opens (files with no list items per Obsidian's
   metadata cache are skipped), a per-file cache, then only changed files are re-parsed. Tested
   with 32,000 synthetic bullets.

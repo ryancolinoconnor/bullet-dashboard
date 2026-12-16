@@ -20,10 +20,9 @@ import { ChukIndex } from "./chukIndex";
 import { badgeFor, CardMode, CardRule, DEFAULT_RULES, normFolder, parseByMode, ruleFor } from "./cards";
 import { appendBullet, bulletText, DailyOptions, dailyNotePath, fillTemplate, templatePath } from "./daily";
 import { EditStamps } from "./editStamps";
+import { clampLines, DEFAULT_MAX_LINES, MAX_MAX_LINES, MIN_MAX_LINES, PREVIEW_CHARS, previewChars } from "./cardLines";
 import { Chuk, filterChuks, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
 
-/** File cards longer than this get a "more" button. */
-const PREVIEW_CHARS = 300;
 
 export const VIEW_TYPE_BD = "bullet-dashboard-feed";
 
@@ -38,6 +37,8 @@ interface BulletDashboardSettings {
 	pageSize: number;
 	currentNoteOnly: boolean;
 	compact: boolean;
+	/** Compact cards: how many lines a card shows before it's clipped (3-30). */
+	maxLines: number;
 	/** Card sources: how notes under each folder become cards. Most specific folder wins. */
 	rules: CardRule[];
 	/** "all" cards, or only "tasks" (filtered by taskFilter). */
@@ -55,6 +56,7 @@ const DEFAULT_SETTINGS: BulletDashboardSettings = {
 	pageSize: 100,
 	currentNoteOnly: false,
 	compact: true,
+	maxLines: DEFAULT_MAX_LINES,
 	rules: DEFAULT_RULES,
 	view: "all",
 	taskFilter: "open",
@@ -189,6 +191,7 @@ export default class BulletDashboardPlugin extends Plugin {
 		if (this.settings.view !== "tasks") this.settings.view = "all";
 		if (!["open", "done", "any"].includes(this.settings.taskFilter)) this.settings.taskFilter = "open";
 		if (this.settings.sort !== "edited") this.settings.sort = "date";
+		this.settings.maxLines = clampLines(this.settings.maxLines);
 		const ex = Array.isArray(this.settings.excludedFolders) ? this.settings.excludedFolders.map(String) : [];
 		if (typeof oldExclude === "string") ex.push(...oldExclude.split(","));
 		this.settings.excludedFolders = ex.map((f) => f.trim()).filter(Boolean);
@@ -459,11 +462,11 @@ function shortDate(ms: number): string {
 	return m.format("MMM D, YYYY");
 }
 
-/** First ~PREVIEW_CHARS characters, cut at a word or line break, with any open code fence closed. */
-export function preview(text: string): string {
-	let cut = text.slice(0, PREVIEW_CHARS);
+/** First ~chars characters, cut at a word or line break, with any open code fence closed. */
+export function preview(text: string, chars = PREVIEW_CHARS): string {
+	let cut = text.slice(0, chars);
 	const ws = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("\n"));
-	if (ws > PREVIEW_CHARS * 0.6) cut = cut.slice(0, ws);
+	if (ws > chars * 0.6) cut = cut.slice(0, ws);
 	cut = cut.trimEnd() + " …";
 	if ((cut.match(/^[ \t]*(```|~~~)/gm) ?? []).length % 2 === 1) cut += "\n```";
 	return cut;
@@ -818,6 +821,8 @@ class BulletDashboardView extends ItemView {
 		const list = this.listEl;
 		list.empty();
 		list.toggleClass("is-compact", this.plugin.settings.compact);
+		// The clip height (and so the fade and is-clipped check) follows the Card max lines setting.
+		list.style.setProperty("--bd-max-lines", String(clampLines(this.plugin.settings.maxLines)));
 		const s = this.plugin.settings;
 		const tasks = s.view === "tasks" ? s.taskFilter : null;
 		const excluded = this.plugin.excluded();
@@ -885,7 +890,8 @@ class BulletDashboardView extends ItemView {
 			if (c.title) main.createDiv({ cls: "bd-title", text: c.title });
 		}
 		const body = main.createDiv({ cls: "bd-body markdown-rendered" });
-		const long = c.kind === "file" && c.text.length > PREVIEW_CHARS;
+		const chars = previewChars(this.plugin.settings.maxLines);
+		const long = c.kind === "file" && c.text.length > chars;
 		const paint = (text: string) => {
 			body.empty();
 			void MarkdownRenderer.render(this.app, text, body, c.path, scope).then(() => {
@@ -893,7 +899,7 @@ class BulletDashboardView extends ItemView {
 				requestAnimationFrame(() => body.toggleClass("is-clipped", body.scrollHeight > body.clientHeight + 1));
 			});
 		};
-		paint(long ? preview(c.text) : c.text);
+		paint(long ? preview(c.text, chars) : c.text);
 		if (long) {
 			const btn = main.createEl("button", { cls: "bd-expand", text: "more" });
 			btn.addEventListener("click", (e) => {
@@ -902,7 +908,7 @@ class BulletDashboardView extends ItemView {
 				body.toggleClass("is-expanded", open);
 				body.removeClass("is-clipped");
 				btn.setText(open ? "less" : "more");
-				paint(open ? c.text : preview(c.text));
+				paint(open ? c.text : preview(c.text, chars));
 			});
 		}
 
@@ -1010,6 +1016,19 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 					s.compact = v;
 					await this.plugin.saveSettings(false);
 				}),
+			);
+		new Setting(containerEl)
+			.setName("Card max lines")
+			.setDesc(`Compact cards show up to this many lines (${MIN_MAX_LINES}-${MAX_MAX_LINES}, default ${DEFAULT_MAX_LINES}), then fade out. Click "more" or open the note to read the rest.`)
+			.addSlider((sl) =>
+				sl
+					.setLimits(MIN_MAX_LINES, MAX_MAX_LINES, 1)
+					.setValue(clampLines(s.maxLines))
+					.setDynamicTooltip()
+					.onChange(async (v) => {
+						s.maxLines = clampLines(v);
+						await this.plugin.saveSettings(false);
+					}),
 			);
 
 		new Setting(containerEl).setName("Cards per page").addText((t) =>
