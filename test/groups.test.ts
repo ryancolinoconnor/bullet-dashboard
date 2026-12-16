@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { groupHue, groupOf, parentLine } from "../src/groups";
-import { countChildBullets, parseChuks } from "../src/parser";
+import { countChildBullets, parseCards } from "../src/parser";
 
 describe("group outlines", () => {
 	it("hue is stable for the same parent and spread across parents", () => {
@@ -27,7 +27,7 @@ describe("group outlines", () => {
 			"- note with prose only",
 			"  continued line",
 		].join("\n");
-		const cs = parseChuks(md, "Inbox/x.md", 0);
+		const cs = parseCards(md, "Inbox/x.md", 0);
 		expect(cs.map((c) => c.children ?? 0)).toEqual([2, 0, 1, 0]);
 		const groups = cs.map((c) => groupOf(c));
 		expect(groups[0]).toEqual({ key: "Inbox/x.md\u0000Groceries", hue: groupHue("Inbox/x.md", "Groceries") });
@@ -37,8 +37,8 @@ describe("group outlines", () => {
 	});
 
 	it("the group colour follows the parent line, not the children", () => {
-		const one = parseChuks("- Plan\n\t- a", "p.md", 0)[0];
-		const two = parseChuks("- Plan\n\t- a\n\t- b changed", "p.md", 0)[0];
+		const one = parseCards("- Plan\n\t- a", "p.md", 0)[0];
+		const two = parseCards("- Plan\n\t- a\n\t- b changed", "p.md", 0)[0];
 		expect(groupOf(one)?.hue).toBe(groupOf(two)?.hue);
 		expect(parentLine("Plan  \n- a")).toBe("Plan");
 	});

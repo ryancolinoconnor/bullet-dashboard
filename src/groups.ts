@@ -3,7 +3,7 @@
 // parent bullet (note path + its own first line). Pure, so it is unit-testable.
 
 import { hashText } from "./editStamps";
-import type { Chuk } from "./parser";
+import type { Card } from "./parser";
 
 export interface Group {
 	/** Stable id of the group (path + parent bullet line). */
@@ -25,9 +25,9 @@ export function groupHue(path: string, parent: string): number {
 
 /**
  * A card's group, or null when it has no depth-1 child bullets (a lone bullet gets no outline).
- * Child bullets are the card's own nested list items one indent level down (Chuk.children).
+ * Child bullets are the card's own nested list items one indent level down (Card.children).
  */
-export function groupOf(c: Pick<Chuk, "path" | "text" | "children">): Group | null {
+export function groupOf(c: Pick<Card, "path" | "text" | "children">): Group | null {
 	if (!c.children) return null;
 	const parent = parentLine(c.text);
 	return { key: c.path + "\u0000" + parent, hue: groupHue(c.path, parent) };

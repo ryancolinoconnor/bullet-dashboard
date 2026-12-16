@@ -5,7 +5,7 @@
 // bullet that only moves to another line keeps its stamp. Editing the text makes a new hash,
 // which counts as an edit.
 
-import type { Chuk } from "./parser";
+import type { Card } from "./parser";
 
 /** Persisted form: { [path]: { [contentHash]: epochMs } } */
 export type StampData = Record<string, Record<string, number>>;
@@ -21,7 +21,7 @@ export function hashText(s: string): string {
 }
 
 /** What counts as "the content" of a card: ticking a task is an edit too. */
-export function cardKey(c: Pick<Chuk, "text" | "task">): string {
+export function cardKey(c: Pick<Card, "text" | "task">): string {
 	return hashText((c.task ? "[" + c.task.status + "]" : "") + c.text);
 }
 
@@ -70,7 +70,7 @@ export class EditStamps {
 	 * On a live edit every card of the file is persisted and stamps for content that is gone
 	 * are dropped, so notes you touch are fully stamped and stay small.
 	 */
-	apply(path: string, cards: Chuk[], mtime: number, prev: Chuk[] | null, live: boolean): void {
+	apply(path: string, cards: Card[], mtime: number, prev: Card[] | null, live: boolean): void {
 		const prevByKey = new Map<string, number>();
 		if (prev) for (const p of prev) if (p.edited !== undefined) prevByKey.set(cardKey(p), p.edited);
 		const stored = this.data[path];
@@ -96,7 +96,7 @@ export class EditStamps {
 	}
 
 	/** Read-only lookup for cards that are parsed but not stored (current note only). */
-	lookup(path: string, cards: Chuk[], mtime: number, prev: Chuk[] | null): void {
+	lookup(path: string, cards: Card[], mtime: number, prev: Card[] | null): void {
 		const prevByKey = new Map<string, number>();
 		if (prev) for (const p of prev) if (p.edited !== undefined) prevByKey.set(cardKey(p), p.edited);
 		const stored = this.data[path];

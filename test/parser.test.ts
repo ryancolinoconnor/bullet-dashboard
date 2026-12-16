@@ -2,20 +2,22 @@ import { describe, expect, it } from "vitest";
 import {
 	extractTags,
 	stripMarkers,
-	filterChuks,
+	LEGACY_MARKER,
+	markerDate,
+	filterCards,
 	parseQuery,
 	headingDate,
 	inlineDate,
-	parseChuks,
-	sortChuks,
+	parseCards,
+	sortCards,
 	toggleTaskLine,
 } from "../src/parser";
 
 const MTIME = new Date(2026, 0, 1, 12).getTime();
 const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime();
 
-describe("parseChuks: items and nesting", () => {
-	it("treats each top-level bullet as one chuk, children belong to parent", () => {
+describe("parseCards: items and nesting", () => {
+	it("treats each top-level bullet as one card, children belong to parent", () => {
 		const md = [
 			"- first",
 			"  - child a",
@@ -26,7 +28,7 @@ describe("parseChuks: items and nesting", () => {
 			"1. fourth",
 			"2) fifth",
 		].join("\n");
-		const cs = parseChuks(md, "Chuk.md", MTIME);
+		const cs = parseCards(md, "Card.md", MTIME);
 		expect(cs.map((c) => c.line)).toEqual([0, 4, 5, 6, 7]);
 		expect(cs[0].endLine).toBe(3);
 		expect(cs[0].text).toBe("first\n- child a\n  - grandchild\ncontinuation");
@@ -36,25 +38,25 @@ describe("parseChuks: items and nesting", () => {
 
 	it("keeps children across blank lines only when indented", () => {
 		const md = ["- a", "", "  still a", "", "- b", "", "paragraph", "- c"].join("\n");
-		const cs = parseChuks(md, "x.md", MTIME);
+		const cs = parseCards(md, "x.md", MTIME);
 		expect(cs.map((c) => c.text)).toEqual(["a\n\nstill a", "b", "c"]);
 	});
 
 	it("absorbs lazy continuation lines but not headings", () => {
 		const md = ["- a", "lazy", "# Head", "- b"].join("\n");
-		const cs = parseChuks(md, "x.md", MTIME);
+		const cs = parseCards(md, "x.md", MTIME);
 		expect(cs.map((c) => c.text)).toEqual(["a\nlazy", "b"]);
 	});
 
-	it("an indented bullet with no top-level parent is not a chuk", () => {
+	it("an indented bullet with no top-level parent is not a card", () => {
 		const md = ["  - indented orphan", "- top"].join("\n");
-		const cs = parseChuks(md, "x.md", MTIME);
+		const cs = parseCards(md, "x.md", MTIME);
 		expect(cs.map((c) => c.text)).toEqual(["top"]);
 	});
 
 	it("skips frontmatter", () => {
 		const md = ["---", "tags: [x]", "- not a bullet", "---", "- real"].join("\n");
-		const cs = parseChuks(md, "x.md", MTIME);
+		const cs = parseCards(md, "x.md", MTIME);
 		expect(cs.map((c) => c.text)).toEqual(["real"]);
 	});
 });
@@ -62,7 +64,7 @@ describe("parseChuks: items and nesting", () => {
 describe("tasks", () => {
 	it("parses open and done tasks and strips the box", () => {
 		const md = ["- [ ] open #todo", "- [x] done", "- [X] Done", "- [/] doing", "- not a task"].join("\n");
-		const cs = parseChuks(md, "x.md", MTIME);
+		const cs = parseCards(md, "x.md", MTIME);
 		expect(cs.map((c) => c.task?.checked)).toEqual([false, true, true, true, undefined]);
 		expect(cs[0].text).toBe("open #todo");
 		expect(cs[4].task).toBeNull();
@@ -83,24 +85,24 @@ describe("tags", () => {
 	it("ignores numbers, headings-like '# ', urls fragments and inline code", () => {
 		expect(extractTags("issue #123 `#notatag` see http://x.com/#frag # not")).toEqual([]);
 	});
-	it("ignores tags inside fenced code in a chuk", () => {
+	it("ignores tags inside fenced code in a card", () => {
 		const md = ["- snippet #real", "  ```", "  #fake", "  ```", "  after #also"].join("\n");
-		const [c] = parseChuks(md, "x.md", MTIME);
+		const [c] = parseCards(md, "x.md", MTIME);
 		expect(c.tags).toEqual(["real", "also"]);
 		expect(c.endLine).toBe(4);
 	});
-	it("headings are not chuks and their #s are not tags", () => {
+	it("headings are not cards and their #s are not tags", () => {
 		const md = ["## Ideas #nope", "- yes #ok"].join("\n");
-		const cs = parseChuks(md, "x.md", MTIME);
+		const cs = parseCards(md, "x.md", MTIME);
 		expect(cs).toHaveLength(1);
 		expect(cs[0].tags).toEqual(["ok"]);
 	});
 });
 
 describe("code blocks", () => {
-	it("bullets inside top-level fenced code are not chuks", () => {
+	it("bullets inside top-level fenced code are not cards", () => {
 		const md = ["```", "- not me", "# not heading", "```", "~~~md", "- nor me", "~~~", "- me"].join("\n");
-		const cs = parseChuks(md, "x.md", MTIME);
+		const cs = parseCards(md, "x.md", MTIME);
 		expect(cs.map((c) => c.text)).toEqual(["me"]);
 	});
 });
@@ -119,7 +121,7 @@ describe("dates", () => {
 			"- no date 📅 2027-02-03",
 			"- nothing",
 		].join("\n");
-		const cs = parseChuks(md, "x.md", MTIME);
+		const cs = parseCards(md, "x.md", MTIME);
 		expect(cs.map((c) => [c.dateSource, c.date])).toEqual([
 			["mtime", MTIME],
 			["heading", day(2026, 12, 15)],
@@ -153,29 +155,36 @@ describe("sort and filter", () => {
 		"- new one #a/b #c",
 		"- new two #c",
 	].join("\n");
-	const cs = sortChuks(parseChuks(md, "x.md", MTIME));
+	const cs = sortCards(parseCards(md, "x.md", MTIME));
 	it("sorts newest first, later lines first within a day", () => {
 		expect(cs.map((c) => c.text.split(" ")[0] + c.text.split(" ")[1])).toEqual(["newtwo", "newone", "old#a"]);
 	});
 	it("filters by text and AND tags (parent tag matches nested)", () => {
-		expect(filterChuks(cs, { query: "", tags: ["a"] })).toHaveLength(2);
-		expect(filterChuks(cs, { query: "", tags: ["a", "c"] })).toHaveLength(1);
-		expect(filterChuks(cs, { query: "TWO", tags: [] })).toHaveLength(1);
+		expect(filterCards(cs, { query: "", tags: ["a"] })).toHaveLength(2);
+		expect(filterCards(cs, { query: "", tags: ["a", "c"] })).toHaveLength(1);
+		expect(filterCards(cs, { query: "TWO", tags: [] })).toHaveLength(1);
 	});
 });
 
-describe("chuk marker (quick add)", () => {
+describe("date marker (quick add)", () => {
+	it("still reads the legacy marker prefix written by older versions", () => {
+		const legacy = `<!-- ${LEGACY_MARKER}:2026-12-16T13:45 -->`;
+		expect(markerDate("x " + legacy)).toBe(new Date(2026, 11, 16, 13, 45).getTime());
+		expect(markerDate("x <!-- bd:2026-12-16T13:45 -->")).toBe(new Date(2026, 11, 16, 13, 45).getTime());
+		expect(stripMarkers("a " + legacy)).toBe("a");
+	});
+
 	const at = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo - 1, d, h, mi).getTime();
 
 
 	it("marker date wins over heading, inline and mtime; marker is stripped from text", () => {
 		const md = [
 			"## 2026-12-01",
-			"- under heading <!-- chuk:2026-12-16T13:45 --> #idea",
-			"- 📅 2027-01-01 <!-- chuk:2026-12-15T08:00 -->",
+			"- under heading <!-- bd:2026-12-16T13:45 --> #idea",
+			"- 📅 2027-01-01 <!-- bd:2026-12-15T08:00 -->",
 			"- plain under heading",
 		].join("\n");
-		const cs = parseChuks(md, "Chuk.md", MTIME);
+		const cs = parseCards(md, "Card.md", MTIME);
 		expect(cs.map((c) => [c.dateSource, c.date])).toEqual([
 			["marker", at(2026, 12, 16, 13, 45)],
 			["marker", at(2026, 12, 15, 8, 0)],
@@ -184,21 +193,21 @@ describe("chuk marker (quick add)", () => {
 		expect(cs[0].text).toBe("under heading #idea");
 		expect(cs[0].tags).toEqual(["idea"]);
 		expect(cs[1].text).toBe("📅 2027-01-01");
-		expect(cs[0].rawLine).toContain("<!-- chuk:");
+		expect(cs[0].rawLine).toContain("<!-- bd:");
 	});
 
 	it("invalid marker falls back", () => {
-		const [c] = parseChuks("- x <!-- chuk:2026-13-01T10:00 -->", "x.md", MTIME);
+		const [c] = parseCards("- x <!-- bd:2026-13-01T10:00 -->", "x.md", MTIME);
 		expect(c.dateSource).toBe("mtime");
 	});
 
 	it("stripMarkers removes every marker", () => {
-		expect(stripMarkers("a <!-- chuk:2026-12-16T13:45 -->\nb<!--chuk:2026-12-16T13:46-->")).toBe("a\nb");
+		expect(stripMarkers("a <!-- bd:2026-12-16T13:45 -->\nb<!--bd:2026-12-16T13:46-->")).toBe("a\nb");
 	});
 
 	it("same-minute quick adds: the top one is newest", () => {
-		const md = ["- second <!-- chuk:2026-12-16T13:45 -->", "- first <!-- chuk:2026-12-16T13:45 -->"].join("\n");
-		expect(sortChuks(parseChuks(md, "x.md", MTIME)).map((c) => c.text)).toEqual(["second", "first"]);
+		const md = ["- second <!-- bd:2026-12-16T13:45 -->", "- first <!-- bd:2026-12-16T13:45 -->"].join("\n");
+		expect(sortCards(parseCards(md, "x.md", MTIME)).map((c) => c.text)).toEqual(["second", "first"]);
 	});
 });
 
@@ -207,8 +216,8 @@ describe("search query", () => {
 		"Projects/Garden/plan.md": "- Buy Tomato seeds #garden/veg\n- [ ] water the beds #garden\n- [x] order compost",
 		"Journal/2026-12-16.md": "- tomato soup recipe #food\n- [ ] call mum about Christmas",
 	};
-	const all = Object.entries(files).flatMap(([p, c]) => parseChuks(c, p, MTIME));
-	const q = (query: string, tags: string[] = []) => filterChuks(all, { query, tags }).map((c) => c.text.split(" ").slice(0, 2).join(" "));
+	const all = Object.entries(files).flatMap(([p, c]) => parseCards(c, p, MTIME));
+	const q = (query: string, tags: string[] = []) => filterCards(all, { query, tags }).map((c) => c.text.split(" ").slice(0, 2).join(" "));
 
 	it("parses tokens, quotes and negation", () => {
 		expect(parseQuery('Tomato #Garden path:"Projects/Gar" file:plan is:open -soup "the beds" foo:bar')).toEqual([
@@ -246,6 +255,6 @@ describe("search query", () => {
 		expect(q("is:task -is:done -#garden")).toEqual(["call mum"]);
 	});
 	it("empty query returns the same array (no copy)", () => {
-		expect(filterChuks(all, { query: "  ", tags: [] })).toBe(all);
+		expect(filterCards(all, { query: "  ", tags: [] })).toBe(all);
 	});
 });

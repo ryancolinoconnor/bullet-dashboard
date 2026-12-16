@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CardSizes, cleanSize, MIN_SIZE_EM } from "../src/cardSizes";
 import { cardKey } from "../src/editStamps";
-import { parseChuks } from "../src/parser";
+import { parseCards } from "../src/parser";
 
 describe("card sizes", () => {
 	it("stores per card, survives a save/load round trip, and resets", () => {
@@ -29,8 +29,8 @@ describe("card sizes", () => {
 	});
 
 	it("uses the edit-stamp key, so a card keeps its size when it moves lines", () => {
-		const before = parseChuks("- first\n- Groceries\n\t- milk", "a.md", 0);
-		const after = parseChuks("- Groceries\n\t- milk\n- new one\n- first", "a.md", 0);
+		const before = parseCards("- first\n- Groceries\n\t- milk", "a.md", 0);
+		const after = parseCards("- Groceries\n\t- milk\n- new one\n- first", "a.md", 0);
 		const s = new CardSizes();
 		s.set("a.md", cardKey(before[1]), 20);
 		const moved = after.find((c) => c.text.startsWith("Groceries"))!;

@@ -1,14 +1,19 @@
-// Pure parsing helpers for Chuk. No Obsidian or Node imports so it runs
+// Pure parsing helpers for Card. No Obsidian or Node imports so it runs
 // anywhere (desktop, mobile, unit tests).
 
 export type DateSource = "marker" | "heading" | "inline" | "frontmatter" | "ctime" | "mtime";
 export type CardKind = "bullet" | "paragraph" | "file";
 
-/** Optional timestamp marker on a bullet (wins over other dates): <!-- chuk:2026-12-16T13:45 --> */
-const MARKER_RE = /[ \t]*<!--\s*chuk:(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})\s*-->/;
+/**
+ * Optional timestamp marker on a bullet (wins over other dates): <!-- bd:2026-12-16T13:45 -->
+ * LEGACY_MARKER is a compatibility alias: the plugin's old name, which older versions wrote into
+ * notes as the marker prefix. Keep accepting it so dates already saved in notes still work.
+ */
+export const LEGACY_MARKER = "chuk";
+const MARKER_RE = new RegExp(`[ \\t]*<!--\\s*(?:bd|${LEGACY_MARKER}):(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})\\s*-->`);
 const MARKER_RE_G = new RegExp(MARKER_RE.source, "g");
 
-/** Local epoch ms of the first chuk marker in the text, or null. */
+/** Local epoch ms of the first date marker in the text, or null. */
 export function markerDate(text: string): number | null {
 	const m = text.match(MARKER_RE);
 	if (!m) return null;
@@ -17,17 +22,17 @@ export function markerDate(text: string): number | null {
 	return new Date(y, mo - 1, d, h, mi).getTime();
 }
 
-/** Remove chuk markers so cards don't show them. */
+/** Remove date markers so cards don't show them. */
 export function stripMarkers(text: string): string {
 	return text.replace(MARKER_RE_G, "");
 }
 
-export interface Chuk {
+export interface Card {
 	/** Vault path of the source file. */
 	path: string;
 	/** 0-based line of the top-level bullet. */
 	line: number;
-	/** 0-based last line (inclusive) that belongs to this chuk. */
+	/** 0-based last line (inclusive) that belongs to this card. */
 	endLine: number;
 	/** The raw first line, exactly as in the file (used to re-find it on edit). */
 	rawLine: string;
@@ -40,7 +45,7 @@ export interface Chuk {
 	/** Epoch ms (local midnight for parsed dates, mtime otherwise). */
 	date: number;
 	dateSource: DateSource;
-	/** Lowercased text and tags, precomputed so filtering 30k+ chuks per keystroke stays instant. */
+	/** Lowercased text and tags, precomputed so filtering 30k+ cards per keystroke stays instant. */
 	lower: string;
 	tagsLower: string[];
 	/** How this card was cut from its note. */
@@ -223,12 +228,12 @@ export function countChildBullets(children: string[]): number {
 }
 
 /**
- * Parse every top-level list item in a markdown file into a chuk.
+ * Parse every top-level list item in a markdown file into a card.
  * Nested bullets, indented lines and lazy continuation lines belong to their parent.
  */
-export function parseChuks(content: string, path: string, mtime: number): Chuk[] {
+export function parseCards(content: string, path: string, mtime: number): Card[] {
 	const lines = content.replace(/\r\n?/g, "\n").split("\n");
-	const chuks: Chuk[] = [];
+	const cards: Card[] = [];
 	let i = 0;
 
 	// Skip YAML frontmatter.
@@ -333,7 +338,7 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 		}
 
 		let first = line.slice(lm[0].length);
-		let task: Chuk["task"] = null;
+		let task: Card["task"] = null;
 		const tm = first.match(TASK_RE);
 		if (tm) {
 			task = { status: tm[1], checked: tm[1] !== " " };
@@ -366,7 +371,7 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 		}
 
 		const tags = extractTags(text);
-		chuks.push({
+		cards.push({
 			path,
 			line: start,
 			endLine: end,
@@ -384,15 +389,15 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 		});
 		i = end + 1;
 	}
-	return chuks;
+	return cards;
 }
 
 /**
- * Newest first by date. Ties within a file: quick-add (marker) chuks are prepended,
+ * Newest first by date. Ties within a file: quick-add (marker) cards are prepended,
  * so the earlier line is newer; other bullets are usually appended, so the later line is newer.
  */
-export function sortChuks(chuks: Chuk[], by: SortMode = "date"): Chuk[] {
-	return [...chuks].sort((a, b) => {
+export function sortCards(cards: Card[], by: SortMode = "date"): Card[] {
+	return [...cards].sort((a, b) => {
 		if (by === "edited") {
 			const ea = a.edited ?? 0;
 			const eb = b.edited ?? 0;
@@ -450,10 +455,10 @@ function reveals(term: string, folder: string): boolean {
 }
 
 /** Cards outside every excluded folder (the base feed, before any search). */
-export function withoutExcluded(chuks: Chuk[], excluded: string[]): Chuk[] {
-	if (!excluded.length) return chuks;
+export function withoutExcluded(cards: Card[], excluded: string[]): Card[] {
+	if (!excluded.length) return cards;
 	const memo = new Map<string, boolean>();
-	return chuks.filter((c) => {
+	return cards.filter((c) => {
 		let hide = memo.get(c.path);
 		if (hide === undefined) memo.set(c.path, (hide = excludedBy(c.path, excluded) !== null));
 		return !hide;
@@ -497,7 +502,7 @@ export function parseQuery(query: string): Term[] {
 	return terms;
 }
 
-function hasTag(c: Chuk, tag: string): boolean {
+function hasTag(c: Card, tag: string): boolean {
 	// A nested tag (#a/b) also satisfies its parent (#a).
 	for (const h of c.tagsLower) if (h === tag || h.startsWith(tag + "/")) return true;
 	return false;
@@ -508,7 +513,7 @@ function baseName(path: string): string {
 	return path.slice(slash + 1).replace(/\.md$/i, "").toLowerCase();
 }
 
-function matchTerm(c: Chuk, t: Term): boolean {
+function matchTerm(c: Card, t: Term): boolean {
 	switch (t.kind) {
 		case "word":
 			return c.lower.includes(t.value);
@@ -531,7 +536,7 @@ function matchTerm(c: Chuk, t: Term): boolean {
  * Case-insensitive; every term must match (AND). Supports words, "phrases", #tag / tag:x,
  * path:folder, file:name, source:badge, is:task / is:done / is:open, and -term to exclude.
  */
-export function filterChuks(chuks: Chuk[], filter: Filter): Chuk[] {
+export function filterCards(cards: Card[], filter: Filter): Card[] {
 	const terms = parseQuery(filter.query);
 	for (const t of filter.tags) terms.push({ kind: "tag", value: t.toLowerCase(), negate: false });
 	if (filter.tasks) terms.push({ kind: "is", value: filter.tasks === "any" ? "task" : filter.tasks, negate: false });
@@ -539,10 +544,10 @@ export function filterChuks(chuks: Chuk[], filter: Filter): Chuk[] {
 	// Excluded folders an explicit path: term asks for stay visible; the rest are hidden.
 	const pathTerms = terms.filter((t) => t.kind === "path" && !t.negate).map((t) => t.value);
 	const hidden = excluded.filter((f) => !pathTerms.some((t) => reveals(t, f)));
-	if (!terms.length && !hidden.length) return chuks;
+	if (!terms.length && !hidden.length) return cards;
 	const memo = new Map<string, boolean>();
-	const out: Chuk[] = [];
-	outer: for (const c of chuks) {
+	const out: Card[] = [];
+	outer: for (const c of cards) {
 		if (hidden.length) {
 			let hide = memo.get(c.path);
 			if (hide === undefined) memo.set(c.path, (hide = excludedBy(c.path, hidden) !== null));

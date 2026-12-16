@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appendBullet, bulletText, dailyNotePath, fillTemplate, templatePath } from "../src/daily";
-import { parseChuks } from "../src/parser";
+import { parseCards } from "../src/parser";
 
 // Tiny stand-in for moment().format for a fixed day (2026-12-16 09:05).
 const fmt = (f: string) =>
@@ -41,7 +41,7 @@ describe("appendBullet", () => {
 		expect(appendBullet(before, "new").startsWith(before)).toBe(true);
 	});
 	it("the appended bullet is its own card, last in the note", () => {
-		const cards = parseChuks(appendBullet("- old\n  child", "new thought"), "d.md", 0);
+		const cards = parseCards(appendBullet("- old\n  child", "new thought"), "d.md", 0);
 		expect(cards.map((c) => c.text)).toEqual(["old\nchild", "new thought"]);
 	});
 	it("bulletText trims and flattens, rejects empty", () => {

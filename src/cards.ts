@@ -2,7 +2,7 @@
 
 import {
 	CardKind,
-	Chuk,
+	Card,
 	DateSource,
 	extractTags,
 	FENCE_RE,
@@ -12,7 +12,7 @@ import {
 	inlineDate,
 	markerDate,
 	noteName,
-	parseChuks,
+	parseCards,
 	stripMarkers,
 	validYMD,
 } from "./parser";
@@ -144,14 +144,14 @@ export function parseFrontmatter(lines: string[]): Frontmatter {
 }
 
 function finish(
-	partial: Omit<Chuk, "lower" | "tagsLower" | "source"> & { source?: string },
-): Chuk {
+	partial: Omit<Card, "lower" | "tagsLower" | "source"> & { source?: string },
+): Card {
 	return {
 		...partial,
 		source: partial.source ?? noteName(partial.path),
 		lower: ((partial.title ? partial.title + "\n" : "") + partial.text).toLowerCase(),
 		tagsLower: partial.tags.map((t) => t.toLowerCase()),
-	} as Chuk;
+	} as Card;
 }
 
 function dedupeTags(tags: string[]): string[] {
@@ -167,7 +167,7 @@ function dedupeTags(tags: string[]): string[] {
 // ---------------------------------------------------------------- file mode
 
 /** The whole note is one card. Date: frontmatter created/date, else file ctime. */
-export function parseFileCard(content: string, path: string, mtime: number, ctime: number): Chuk[] {
+export function parseFileCard(content: string, path: string, mtime: number, ctime: number): Card[] {
 	const lines = content.replace(/\r\n?/g, "\n").split("\n");
 	const fm = parseFrontmatter(lines);
 	let start = fm.bodyStart;
@@ -210,10 +210,10 @@ export function parseFileCard(content: string, path: string, mtime: number, ctim
  * Each blank-line-separated block is a card. Headings are separators (and set the date like
  * in bullet mode); fenced code stays inside its block.
  */
-export function parseParagraphs(content: string, path: string, mtime: number): Chuk[] {
+export function parseParagraphs(content: string, path: string, mtime: number): Card[] {
 	const lines = content.replace(/\r\n?/g, "\n").split("\n");
 	const fm = parseFrontmatter(lines);
-	const out: Chuk[] = [];
+	const out: Card[] = [];
 	const headingDates: (number | null)[] = [];
 	const headingNow = (): number | null => {
 		for (let k = headingDates.length - 1; k >= 0; k--) if (headingDates[k] != null) return headingDates[k] as number;
@@ -295,10 +295,10 @@ export function parseByMode(
 	path: string,
 	mtime: number,
 	ctime: number,
-): Chuk[] {
+): Card[] {
 	if (mode === "file") return parseFileCard(content, path, mtime, ctime);
 	if (mode === "paragraphs") return parseParagraphs(content, path, mtime);
-	return parseChuks(content, path, mtime);
+	return parseCards(content, path, mtime);
 }
 
 export const MODE_KIND: Record<CardMode, CardKind> = { bullets: "bullet", paragraphs: "paragraph", file: "file" };

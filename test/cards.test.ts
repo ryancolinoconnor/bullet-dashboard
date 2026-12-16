@@ -9,7 +9,7 @@ import {
 	parseParagraphs,
 	ruleFor,
 } from "../src/cards";
-import { filterChuks, parseChuks } from "../src/parser";
+import { filterCards, parseCards } from "../src/parser";
 
 const MTIME = new Date(2026, 0, 1, 12, 0).getTime();
 const CTIME = new Date(2025, 5, 2, 9, 30).getTime();
@@ -158,13 +158,13 @@ describe("rules", () => {
 describe("source: search", () => {
 	it("filters by badge text, negation and quotes", () => {
 		const memos = parseFileCard("milk", "Voice/m1.md", MTIME, CTIME).map((c) => ({ ...c, source: "Voice memo" }));
-		const bullets = parseChuks("- milk run\n- other", "Daily/d.md", MTIME);
+		const bullets = parseCards("- milk run\n- other", "Daily/d.md", MTIME);
 		const all = [...memos, ...bullets];
-		expect(filterChuks(all, { query: "source:voice", tags: [] })).toHaveLength(1);
-		expect(filterChuks(all, { query: 'source:"voice memo" milk', tags: [] })).toHaveLength(1);
-		expect(filterChuks(all, { query: "-source:voice milk", tags: [] }).map((c) => c.text)).toEqual(["milk run"]);
-		expect(filterChuks(all, { query: "src:d milk", tags: [] }).map((c) => c.text)).toEqual(["milk run"]);
+		expect(filterCards(all, { query: "source:voice", tags: [] })).toHaveLength(1);
+		expect(filterCards(all, { query: 'source:"voice memo" milk', tags: [] })).toHaveLength(1);
+		expect(filterCards(all, { query: "-source:voice milk", tags: [] }).map((c) => c.text)).toEqual(["milk run"]);
+		expect(filterCards(all, { query: "src:d milk", tags: [] }).map((c) => c.text)).toEqual(["milk run"]);
 		// File cards match on their title too.
-		expect(filterChuks(all, { query: "m1", tags: [] })).toHaveLength(1);
+		expect(filterCards(all, { query: "m1", tags: [] })).toHaveLength(1);
 	});
 });

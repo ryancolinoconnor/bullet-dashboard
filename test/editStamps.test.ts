@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ChukIndex, IndexIO } from "../src/chukIndex";
+import { CardIndex, IndexIO } from "../src/cardIndex";
 import { cardKey, EditStamps, hashText } from "../src/editStamps";
-import { filterChuks, sortChuks } from "../src/parser";
+import { filterCards, sortCards } from "../src/parser";
 
 interface F {
 	path: string;
@@ -15,10 +15,10 @@ function setup(files: F[], stored?: unknown) {
 	const io: IndexIO<F> = {
 		list: () => files,
 		include: () => true,
-		mayHaveChuks: () => true,
+		mayHaveCards: () => true,
 		read: async (f) => f.content,
 	};
-	const index = new ChukIndex<F>(io, stamps);
+	const index = new CardIndex<F>(io, stamps);
 	return { index, stamps, tick: (t: number) => (clock = t) };
 }
 
@@ -123,12 +123,12 @@ describe("EditStamps", () => {
 			{ ...base, line: 1, text: "b", lower: "b", task: { checked: false, status: " " }, date: 5, edited: 10 },
 			{ ...base, line: 2, text: "c", lower: "c", task: { checked: true, status: "x" }, date: 9, edited: 1 },
 		];
-		expect(texts(sortChuks(cs, "edited"))).toEqual(["b", "a", "c"]);
-		expect(texts(sortChuks(cs, "date"))).toEqual(["c", "b", "a"]);
-		expect(texts(filterChuks(cs, { query: "", tags: [], tasks: "any" }))).toEqual(["b", "c"]);
-		expect(texts(filterChuks(cs, { query: "", tags: [], tasks: "open" }))).toEqual(["b"]);
-		expect(texts(filterChuks(cs, { query: "", tags: [], tasks: "done" }))).toEqual(["c"]);
-		expect(texts(filterChuks(cs, { query: "", tags: [], tasks: null }))).toEqual(["a", "b", "c"]);
+		expect(texts(sortCards(cs, "edited"))).toEqual(["b", "a", "c"]);
+		expect(texts(sortCards(cs, "date"))).toEqual(["c", "b", "a"]);
+		expect(texts(filterCards(cs, { query: "", tags: [], tasks: "any" }))).toEqual(["b", "c"]);
+		expect(texts(filterCards(cs, { query: "", tags: [], tasks: "open" }))).toEqual(["b"]);
+		expect(texts(filterCards(cs, { query: "", tags: [], tasks: "done" }))).toEqual(["c"]);
+		expect(texts(filterCards(cs, { query: "", tags: [], tasks: null }))).toEqual(["a", "b", "c"]);
 	});
 
 	it("is fast on a big vault", async () => {

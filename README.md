@@ -9,9 +9,9 @@ It only writes in two places: ticking a task checkbox on the source line, and th
 **Add a thought** box, which appends what you type to today's daily note. It never changes or
 deletes existing text.
 
-> Renamed from "Chuk" in 0.6.0. The plugin id changed from `chuk` to `bullet-dashboard`, so
-> settings from the old id don't carry over: set your card sources again, then you can
-> disable and delete the old "Chuk" plugin.
+> Renamed in 0.6.0. The plugin id changed to `bullet-dashboard`, so settings from the old
+> plugin don't carry over: set your card sources again, then you can disable and delete the
+> old plugin.
 
 ## Install
 
@@ -65,7 +65,7 @@ deletes existing text.
   Example for voice memos: folder `Voice memos`, mode *Whole note*, label `Voice memo`.
 - **Current note only**: the file button next to search (or the command) limits the feed to
   the note you have open, and follows you as you switch notes.
-- **Date** (Newest sort): a `<!-- chuk:YYYY-MM-DDTHH:mm -->` marker if present (hidden on the
+- **Date** (Newest sort): a `<!-- bd:YYYY-MM-DDTHH:mm -->` marker if present (hidden on the
   card), else the nearest date heading above, else an inline `📅 2026-12-16` / `2026-12-16`,
   else the file's modified time. One flat stream, never grouped by day.
 - **Last edited** (Edited sort): Obsidian only records when a *file* changed, so Bullet

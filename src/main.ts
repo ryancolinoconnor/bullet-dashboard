@@ -16,7 +16,7 @@ import {
 	TFolder,
 	WorkspaceLeaf,
 } from "obsidian";
-import { ChukIndex } from "./chukIndex";
+import { CardIndex } from "./cardIndex";
 import { badgeFor, CardMode, CardRule, DEFAULT_RULES, normFolder, parseByMode, ruleFor } from "./cards";
 import { appendBullet, bulletText, DailyOptions, dailyNotePath, fillTemplate, templatePath } from "./daily";
 import { CardSizes, MIN_SIZE_EM } from "./cardSizes";
@@ -24,7 +24,7 @@ import { cardKey, EditStamps } from "./editStamps";
 import { groupOf } from "./groups";
 import { cleanLocation, startupAction, StartupLocation } from "./startup";
 import { clampLines, DEFAULT_MAX_LINES, MAX_MAX_LINES, MIN_MAX_LINES, PREVIEW_CHARS, previewChars } from "./cardLines";
-import { Chuk, filterChuks, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
+import { Card, filterCards, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
 
 
 export const VIEW_TYPE_BD = "bullet-dashboard-feed";
@@ -85,7 +85,7 @@ const BULLETS_RULE: CardRule = { folder: "", mode: "bullets", label: "" };
  */
 export default class BulletDashboardPlugin extends Plugin {
 	settings: BulletDashboardSettings = DEFAULT_SETTINGS;
-	index!: ChukIndex<TFile>;
+	index!: CardIndex<TFile>;
 	/** Last markdown file open in the main area (for "current note only"). */
 	activePath: string | null = null;
 	private refreshSoon = debounce(() => this.refreshViews(), 300, true);
@@ -99,10 +99,10 @@ export default class BulletDashboardPlugin extends Plugin {
 	async onload() {
 		await this.loadSettings();
 
-		this.index = new ChukIndex<TFile>({
+		this.index = new CardIndex<TFile>({
 			list: () => this.sourceFiles(),
 			include: (f) => this.inSource(f),
-			mayHaveChuks: (f) => {
+			mayHaveCards: (f) => {
 				// Whole-note and paragraph sources are always read; bullet sources need list items.
 				if (this.ruleFor(f.path).mode !== "bullets") return true;
 				const meta = this.app.metadataCache.getFileCache(f);
@@ -306,33 +306,33 @@ export default class BulletDashboardPlugin extends Plugin {
 	}
 
 	/** What the feed should show right now. */
-	async feed(): Promise<{ chuks: Chuk[]; empty: string }> {
+	async feed(): Promise<{ cards: Card[]; empty: string }> {
 		if (this.settings.currentNoteOnly) {
 			const f = this.activePath ? this.app.vault.getAbstractFileByPath(this.activePath) : null;
-			if (!(f instanceof TFile) || f.extension !== "md") return { chuks: [], empty: "Open a note to see its cards." };
-			return { chuks: await this.index.forFile(f, this.settings.sort), empty: "No cards in this note." };
+			if (!(f instanceof TFile) || f.extension !== "md") return { cards: [], empty: "Open a note to see its cards." };
+			return { cards: await this.index.forFile(f, this.settings.sort), empty: "No cards in this note." };
 		}
 		if (this.settings.source === "note" && !this.sourceFiles().length) {
-			return { chuks: [], empty: `${this.notePath()} not found. Change the source in Bullet Dashboard settings.` };
+			return { cards: [], empty: `${this.notePath()} not found. Change the source in Bullet Dashboard settings.` };
 		}
 		await this.index.build();
-		return { chuks: this.index.all(this.settings.sort), empty: "No cards found. Check the card sources in Bullet Dashboard settings." };
+		return { cards: this.index.all(this.settings.sort), empty: "No cards found. Check the card sources in Bullet Dashboard settings." };
 	}
 
-	async toggleTask(chuk: Chuk): Promise<void> {
-		const file = this.app.vault.getAbstractFileByPath(chuk.path);
+	async toggleTask(card: Card): Promise<void> {
+		const file = this.app.vault.getAbstractFileByPath(card.path);
 		if (!(file instanceof TFile)) return;
 		let ok = false;
 		await this.app.vault.process(file, (data) => {
 			const nl = data.includes("\r\n") ? "\r\n" : "\n";
 			const lines = data.split(nl);
-			let idx = lines[chuk.line] === chuk.rawLine ? chuk.line : -1;
+			let idx = lines[card.line] === card.rawLine ? card.line : -1;
 			if (idx === -1) {
 				// File shifted since we parsed: find the closest identical line.
 				let best = Infinity;
 				lines.forEach((l, i) => {
-					if (l === chuk.rawLine && Math.abs(i - chuk.line) < best) {
-						best = Math.abs(i - chuk.line);
+					if (l === card.rawLine && Math.abs(i - card.line) < best) {
+						best = Math.abs(i - card.line);
 						idx = i;
 					}
 				});
@@ -350,14 +350,14 @@ export default class BulletDashboardPlugin extends Plugin {
 		}
 	}
 
-	async openChuk(chuk: Chuk, newLeaf: boolean) {
-		const file = this.app.vault.getAbstractFileByPath(chuk.path);
+	async openCard(card: Card, newLeaf: boolean) {
+		const file = this.app.vault.getAbstractFileByPath(card.path);
 		if (!(file instanceof TFile)) return;
 		const leaf = this.app.workspace.getLeaf(newLeaf ? "tab" : false);
-		await leaf.openFile(file, { eState: { line: chuk.line } });
+		await leaf.openFile(file, { eState: { line: card.line } });
 		const view = leaf.view;
 		if (view instanceof MarkdownView) {
-			const pos = { line: chuk.line, ch: 0 };
+			const pos = { line: card.line, ch: 0 };
 			view.editor.setCursor(pos);
 			view.editor.scrollIntoView({ from: pos, to: pos }, true);
 		}
@@ -528,11 +528,11 @@ function addToken(query: string, token: string): string {
 
 class BulletDashboardView extends ItemView {
 	private plugin: BulletDashboardPlugin;
-	private chuks: Chuk[] = [];
-	/** chuks minus excluded folders: what the feed shows with no path: search. */
-	private base: Chuk[] = [];
+	private cards: Card[] = [];
+	/** cards minus excluded folders: what the feed shows with no path: search. */
+	private base: Card[] = [];
 	private baseKey = "";
-	private baseSrc: Chuk[] | null = null;
+	private baseSrc: Card[] | null = null;
 	private emptyText = "";
 	private query = "";
 	private selected: string[] = [];
@@ -749,13 +749,13 @@ class BulletDashboardView extends ItemView {
 		const mode = this.plugin.settings.currentNoteOnly ? "note:" + this.plugin.activePath : "all";
 		if (mode !== this.lastMode) this.shown = 0;
 		this.lastMode = mode;
-		if (!this.plugin.index.built && !this.plugin.settings.currentNoteOnly && !this.chuks.length) {
+		if (!this.plugin.index.built && !this.plugin.settings.currentNoteOnly && !this.cards.length) {
 			this.listEl.empty();
 			this.listEl.createDiv({ cls: "bd-empty", text: "Gathering cards…" });
 		}
 		try {
-			const { chuks, empty } = await this.plugin.feed();
-			this.chuks = chuks;
+			const { cards, empty } = await this.plugin.feed();
+			this.cards = cards;
 			this.emptyText = empty;
 		} catch (err) {
 			console.error("Bullet Dashboard: failed to load", err);
@@ -787,13 +787,13 @@ class BulletDashboardView extends ItemView {
 		this.renderList();
 	}
 
-	private baseCards(): Chuk[] {
+	private baseCards(): Card[] {
 		const ex = this.plugin.excluded();
 		const key = ex.join("\n");
-		if (this.baseKey !== key || this.baseSrc !== this.chuks) {
-			this.base = withoutExcluded(this.chuks, ex);
+		if (this.baseKey !== key || this.baseSrc !== this.cards) {
+			this.base = withoutExcluded(this.cards, ex);
 			this.baseKey = key;
-			this.baseSrc = this.chuks;
+			this.baseSrc = this.cards;
 		}
 		return this.base;
 	}
@@ -840,13 +840,13 @@ class BulletDashboardView extends ItemView {
 	}
 
 	/** Move cards just added from the input to the top (newest add first). */
-	private floatRecent(items: Chuk[]): Chuk[] {
+	private floatRecent(items: Card[]): Card[] {
 		const recent = this.plugin.recentAdds;
 		if (!recent.length) return items;
 		const rank = new Map<string, number>();
 		recent.forEach((r, i) => rank.set(r.path + "\u0000" + r.text, i));
-		const top: [number, Chuk][] = [];
-		const rest: Chuk[] = [];
+		const top: [number, Card][] = [];
+		const rest: Card[] = [];
 		for (const c of items) {
 			const r = rank.get(c.path + "\u0000" + c.text);
 			if (r !== undefined) top.push([r, c]);
@@ -871,7 +871,7 @@ class BulletDashboardView extends ItemView {
 		const s = this.plugin.settings;
 		const tasks = s.view === "tasks" ? s.taskFilter : null;
 		const excluded = this.plugin.excluded();
-		const items = this.floatRecent(filterChuks(this.chuks, { query: this.query, tags: this.selected, tasks, excluded }));
+		const items = this.floatRecent(filterCards(this.cards, { query: this.query, tags: this.selected, tasks, excluded }));
 		const total = this.baseCards().length;
 		const filtered = !!this.query.trim() || this.selected.length > 0 || !!tasks;
 		this.countEl?.setText(
@@ -879,7 +879,7 @@ class BulletDashboardView extends ItemView {
 		);
 		if (!items.length) {
 			const none = tasks ? (tasks === "done" ? "No done tasks." : tasks === "open" ? "No open tasks. 🎉" : "No tasks.") : "No cards match.";
-			list.createDiv({ cls: "bd-empty", text: this.chuks.length ? (total ? none : "Every card is in an excluded folder. Search path:folder to see them.") : this.emptyText });
+			list.createDiv({ cls: "bd-empty", text: this.cards.length ? (total ? none : "Every card is in an excluded folder. Search path:folder to see them.") : this.emptyText });
 			return;
 		}
 		const page = this.plugin.settings.pageSize || 150;
@@ -912,7 +912,7 @@ class BulletDashboardView extends ItemView {
 		else addMore();
 	}
 
-	private renderCard(list: HTMLElement, c: Chuk, scope: Component, showPath: boolean) {
+	private renderCard(list: HTMLElement, c: Card, scope: Component, showPath: boolean) {
 		const card = list.createDiv({ cls: "bd-card" });
 		card.dataset.path = c.path;
 		if (c.task) card.addClass("is-task");
@@ -1023,7 +1023,7 @@ class BulletDashboardView extends ItemView {
 			if (t.closest("a, input, button, .bd-tag, .bd-source, .bd-grip")) return;
 			if (Date.now() - this.resizedAt < 400) return; // the click that ends a drag isn't a tap
 			if (window.getSelection()?.toString()) return; // let people select text
-			void this.plugin.openChuk(c, e.ctrlKey || e.metaKey);
+			void this.plugin.openCard(c, e.ctrlKey || e.metaKey);
 		});
 	}
 
@@ -1037,7 +1037,7 @@ class BulletDashboardView extends ItemView {
 	private addGrip(
 		card: HTMLElement,
 		body: HTMLElement,
-		c: Chuk,
+		c: Card,
 		key: string,
 		size: { get: () => number | undefined; set: (em: number | undefined) => void },
 	) {

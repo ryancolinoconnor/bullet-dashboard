@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { Chuk, excludedBy, filterChuks, normExcluded, withoutExcluded } from "../src/parser";
+import { Card, excludedBy, filterCards, normExcluded, withoutExcluded } from "../src/parser";
 
-const card = (path: string, text = "hello"): Chuk => ({
+const card = (path: string, text = "hello"): Card => ({
 	path, line: 0, endLine: 0, rawLine: "- " + text, text, lower: text.toLowerCase(), tags: [], tagsLower: [],
 	task: null, date: 0, dateSource: "mtime", kind: "bullet", source: "x",
 });
@@ -44,24 +44,24 @@ describe("excluded folders", () => {
 	it("path: reveals a bare-name folder wherever it lives", () => {
 		const cs = [card("Brain/agent-kb/a.md"), card("Brain/agent-kb-old/b.md"), card("Inbox/c.md")];
 		const excluded = normExcluded(["agent-kb"]);
-		const paths = (r: Chuk[]) => r.map((c) => c.path);
-		expect(paths(filterChuks(cs, { query: "", tags: [], excluded }))).toEqual(["Brain/agent-kb-old/b.md", "Inbox/c.md"]);
-		expect(paths(filterChuks(cs, { query: "path:brain/agent-kb/", tags: [], excluded }))).toEqual(["Brain/agent-kb/a.md"]);
-		expect(paths(filterChuks(cs, { query: "path:agent-kb", tags: [], excluded }))).toHaveLength(2);
-		expect(paths(filterChuks(cs, { query: "path:inbox", tags: [], excluded }))).toEqual(["Inbox/c.md"]);
+		const paths = (r: Card[]) => r.map((c) => c.path);
+		expect(paths(filterCards(cs, { query: "", tags: [], excluded }))).toEqual(["Brain/agent-kb-old/b.md", "Inbox/c.md"]);
+		expect(paths(filterCards(cs, { query: "path:brain/agent-kb/", tags: [], excluded }))).toEqual(["Brain/agent-kb/a.md"]);
+		expect(paths(filterCards(cs, { query: "path:agent-kb", tags: [], excluded }))).toHaveLength(2);
+		expect(paths(filterCards(cs, { query: "path:inbox", tags: [], excluded }))).toEqual(["Inbox/c.md"]);
 	});
 
 	it("hides excluded cards from the feed and search, but path: reaches them", () => {
 		const cs = [card("Voice/a.md", "milk"), card("voice-notes/b.md", "milk"), card("Inbox/c.md", "milk"), card("Archive/Old/d.md", "milk")];
 		const excluded = normExcluded(["Voice", "Archive/Old/"]);
-		const paths = (r: Chuk[]) => r.map((c) => c.path);
+		const paths = (r: Card[]) => r.map((c) => c.path);
 		expect(paths(withoutExcluded(cs, excluded))).toEqual(["voice-notes/b.md", "Inbox/c.md"]);
-		expect(paths(filterChuks(cs, { query: "", tags: [], excluded }))).toEqual(["voice-notes/b.md", "Inbox/c.md"]);
-		expect(paths(filterChuks(cs, { query: "milk", tags: [], excluded }))).toEqual(["voice-notes/b.md", "Inbox/c.md"]);
-		expect(paths(filterChuks(cs, { query: "path:voice/", tags: [], excluded }))).toEqual(["Voice/a.md"]);
-		expect(paths(filterChuks(cs, { query: "path:Voice milk", tags: [], excluded }))).toEqual(["Voice/a.md", "voice-notes/b.md"]);
-		expect(paths(filterChuks(cs, { query: "path:archive/old", tags: [], excluded }))).toEqual(["Archive/Old/d.md"]);
-		expect(paths(filterChuks(cs, { query: "-path:voice milk", tags: [], excluded }))).toEqual(["Inbox/c.md"]);
-		expect(paths(filterChuks(cs, { query: "", tags: [], excluded: [] }))).toHaveLength(4);
+		expect(paths(filterCards(cs, { query: "", tags: [], excluded }))).toEqual(["voice-notes/b.md", "Inbox/c.md"]);
+		expect(paths(filterCards(cs, { query: "milk", tags: [], excluded }))).toEqual(["voice-notes/b.md", "Inbox/c.md"]);
+		expect(paths(filterCards(cs, { query: "path:voice/", tags: [], excluded }))).toEqual(["Voice/a.md"]);
+		expect(paths(filterCards(cs, { query: "path:Voice milk", tags: [], excluded }))).toEqual(["Voice/a.md", "voice-notes/b.md"]);
+		expect(paths(filterCards(cs, { query: "path:archive/old", tags: [], excluded }))).toEqual(["Archive/Old/d.md"]);
+		expect(paths(filterCards(cs, { query: "-path:voice milk", tags: [], excluded }))).toEqual(["Inbox/c.md"]);
+		expect(paths(filterCards(cs, { query: "", tags: [], excluded: [] }))).toHaveLength(4);
 	});
 });

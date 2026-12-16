@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChukIndex, IndexIO } from "../src/chukIndex";
+import { CardIndex, IndexIO } from "../src/cardIndex";
 import { parseByMode, ruleFor, CardRule } from "../src/cards";
 
 interface F {
@@ -13,10 +13,10 @@ function vault(files: F[], include: (f: F) => boolean = () => true) {
 	const io: IndexIO<F> = {
 		list: () => files.filter(include),
 		include,
-		mayHaveChuks: (f) => f.hasLists !== false,
+		mayHaveCards: (f) => f.hasLists !== false,
 		read: async (f) => f.content,
 	};
-	return { io, index: new ChukIndex<F>(io) };
+	return { io, index: new CardIndex<F>(io) };
 }
 
 const file = (path: string, content: string, mtime = 1, hasLists: boolean | null = true): F => ({
@@ -26,10 +26,10 @@ const file = (path: string, content: string, mtime = 1, hasLists: boolean | null
 	hasLists,
 });
 
-describe("ChukIndex", () => {
+describe("CardIndex", () => {
 	it("builds a flat newest-first stream across files and skips files without lists", async () => {
 		const files = [
-			file("a.md", "- a1 <!-- chuk:2026-12-10T10:00 -->\n- a2 <!-- chuk:2026-12-12T10:00 -->"),
+			file("a.md", "- a1 <!-- bd:2026-12-10T10:00 -->\n- a2 <!-- bd:2026-12-12T10:00 -->"),
 			file("b.md", "## 2026-12-11\n- b1"),
 			file("prose.md", "just prose", 1, false),
 			file("nometa.md", "- c1 📅 2026-12-01", 1, null),
@@ -86,13 +86,13 @@ describe("ChukIndex", () => {
 		const io: IndexIO<F> = {
 			list: () => [a],
 			include: () => true,
-			mayHaveChuks: () => true,
+			mayHaveCards: () => true,
 			read: async (f) => {
 				await gate;
 				return f.content;
 			},
 		};
-		const index = new ChukIndex<F>(io);
+		const index = new CardIndex<F>(io);
 		const first = index.build();
 		index.clear();
 		release();
@@ -141,14 +141,14 @@ describe("ChukIndex", () => {
 		const io: IndexIO<F> = {
 			list: () => files,
 			include: () => true,
-			mayHaveChuks: (f) => ruleFor(f.path, rules)?.mode !== "bullets" || f.hasLists !== false,
+			mayHaveCards: (f) => ruleFor(f.path, rules)?.mode !== "bullets" || f.hasLists !== false,
 			read: async (f) => f.content,
 			parse: (content, f) => {
 				const r = ruleFor(f.path, rules)!;
 				return parseByMode(r.mode, content, f.path, f.stat.mtime, 0).map((c) => ({ ...c, source: r.label || c.source }));
 			},
 		};
-		const index = new ChukIndex<F>(io);
+		const index = new CardIndex<F>(io);
 		await index.build();
 		const all = index.all();
 		expect(all).toHaveLength(3);

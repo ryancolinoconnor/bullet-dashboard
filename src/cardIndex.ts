@@ -1,8 +1,8 @@
-// Incremental per-file index of chuks. No Obsidian imports: file access is injected,
+// Incremental per-file index of cards. No Obsidian imports: file access is injected,
 // so it is unit-testable and the plugin decides what "source" and "may have lists" mean.
 
 import { EditStamps } from "./editStamps";
-import { Chuk, parseChuks, SortMode, sortChuks } from "./parser";
+import { Card, parseCards, SortMode, sortCards } from "./parser";
 
 export interface IndexFile {
 	path: string;
@@ -15,17 +15,17 @@ export interface IndexIO<F extends IndexFile> {
 	/** Is this file part of the current source? */
 	include(file: F): boolean;
 	/** Cheap pre-check (metadataCache listItems). false = skip without reading. */
-	mayHaveChuks(file: F): boolean;
+	mayHaveCards(file: F): boolean;
 	read(file: F): Promise<string>;
 	/** Cut a note into cards (per card-source rule). Default: bullets. */
-	parse?(content: string, file: F): Chuk[];
+	parse?(content: string, file: F): Card[];
 }
 
 const BATCH = 64;
 
-export class ChukIndex<F extends IndexFile> {
-	private entries = new Map<string, { mtime: number; chuks: Chuk[] }>();
-	private sorted: Chuk[] | null = null;
+export class CardIndex<F extends IndexFile> {
+	private entries = new Map<string, { mtime: number; cards: Card[] }>();
+	private sorted: Card[] | null = null;
 	private sortedBy: SortMode = "date";
 	private building: Promise<void> | null = null;
 	/** Bumped by clear() so a scan that started under old settings can't write stale entries. */
@@ -41,8 +41,8 @@ export class ChukIndex<F extends IndexFile> {
 		this.stamps = stamps ?? new EditStamps();
 	}
 
-	private parse(content: string, file: F): Chuk[] {
-		return this.io.parse ? this.io.parse(content, file) : parseChuks(content, file.path, file.stat.mtime);
+	private parse(content: string, file: F): Card[] {
+		return this.io.parse ? this.io.parse(content, file) : parseCards(content, file.path, file.stat.mtime);
 	}
 
 	clear() {
@@ -77,7 +77,7 @@ export class ChukIndex<F extends IndexFile> {
 	}
 
 	private async indexFile(file: F, live = false): Promise<boolean> {
-		if (!this.io.include(file) || !this.io.mayHaveChuks(file)) {
+		if (!this.io.include(file) || !this.io.mayHaveCards(file)) {
 			const had = this.entries.delete(file.path);
 			if (had) this.sorted = null;
 			return had;
@@ -88,11 +88,11 @@ export class ChukIndex<F extends IndexFile> {
 		const content = await this.io.read(file);
 		this.reads++;
 		if (gen !== this.gen) return false;
-		const chuks = this.parse(content, file);
+		const cards = this.parse(content, file);
 		// Re-check: another update for this path may have landed while we were reading.
-		const prev = this.entries.get(file.path)?.chuks ?? null;
-		this.stamps.apply(file.path, chuks, file.stat.mtime, prev, live);
-		this.entries.set(file.path, { mtime: file.stat.mtime, chuks });
+		const prev = this.entries.get(file.path)?.cards ?? null;
+		this.stamps.apply(file.path, cards, file.stat.mtime, prev, live);
+		this.entries.set(file.path, { mtime: file.stat.mtime, cards });
 		this.sorted = null;
 		return true;
 	}
@@ -116,23 +116,23 @@ export class ChukIndex<F extends IndexFile> {
 		return this.entries.has(path);
 	}
 
-	/** Chuks for one file (from the index if present, else parsed on demand, not stored). */
-	async forFile(file: F, by: SortMode = "date"): Promise<Chuk[]> {
+	/** Cards for one file (from the index if present, else parsed on demand, not stored). */
+	async forFile(file: F, by: SortMode = "date"): Promise<Card[]> {
 		const hit = this.entries.get(file.path);
-		if (hit && hit.mtime === file.stat.mtime) return sortChuks(hit.chuks, by);
+		if (hit && hit.mtime === file.stat.mtime) return sortCards(hit.cards, by);
 		const content = await this.io.read(file);
 		this.reads++;
-		const chuks = this.parse(content, file);
-		this.stamps.lookup(file.path, chuks, file.stat.mtime, hit?.chuks ?? null);
-		return sortChuks(chuks, by);
+		const cards = this.parse(content, file);
+		this.stamps.lookup(file.path, cards, file.stat.mtime, hit?.cards ?? null);
+		return sortCards(cards, by);
 	}
 
-	/** Flat stream of every indexed chuk, newest first by date or by last edit (sorted lazily, cached until a change). */
-	all(by: SortMode = "date"): Chuk[] {
+	/** Flat stream of every indexed card, newest first by date or by last edit (sorted lazily, cached until a change). */
+	all(by: SortMode = "date"): Card[] {
 		if (!this.sorted || this.sortedBy !== by) {
-			const flat: Chuk[] = [];
-			for (const e of this.entries.values()) for (const c of e.chuks) flat.push(c);
-			this.sorted = sortChuks(flat, by);
+			const flat: Card[] = [];
+			for (const e of this.entries.values()) for (const c of e.cards) flat.push(c);
+			this.sorted = sortCards(flat, by);
 			this.sortedBy = by;
 		}
 		return this.sorted;
