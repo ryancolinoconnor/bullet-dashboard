@@ -1,7 +1,7 @@
 {
 	"id": "chuk",
 	"name": "Chuk",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"minAppVersion": "1.4.0",
 	"description": "Every bullet is a little thing. A Mindchuk-style card feed of your bullets with tags, search and quick add.",
 	"author": "Ryan O'Connor",

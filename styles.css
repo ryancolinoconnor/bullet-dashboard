@@ -199,8 +199,21 @@
 	margin: 3px 0 0 !important;
 	cursor: pointer;
 }
-.chuk-body {
+.chuk-main {
 	flex: 1;
+	min-width: 0;
+}
+.chuk-title {
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold, 600);
+	color: var(--text-normal);
+	line-height: 1.3;
+	margin-bottom: 1px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.chuk-body {
 	min-width: 0;
 	font-size: var(--font-ui-small);
 	line-height: 1.4;
@@ -210,6 +223,9 @@
 .chuk-list.is-compact .chuk-body {
 	max-height: 7.2em;
 	overflow: hidden;
+}
+.chuk-list.is-compact .chuk-body.is-expanded {
+	max-height: none;
 }
 .chuk-list.is-compact .chuk-body.is-clipped {
 	-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.4em), transparent);
@@ -275,8 +291,30 @@
 	color: var(--text-faint);
 	white-space: nowrap;
 }
-.chuk-file {
-	max-width: 90px;
+.chuk-source {
+	max-width: 110px;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	padding: 0 6px;
+	line-height: 16px;
+	border-radius: 999px;
+	color: var(--text-muted);
+	background: var(--background-modifier-hover);
+	cursor: pointer;
+}
+.chuk-source:hover {
+	color: var(--text-normal);
+}
+.chuk-expand {
+	all: unset;
+	font-size: 10.5px;
+	color: var(--text-accent);
+	cursor: pointer;
+	margin-top: 1px;
+}
+.chuk-expand:hover {
+	text-decoration: underline;
+}
+.chuk-rule .setting-item-control {
+	flex-wrap: wrap;
 }

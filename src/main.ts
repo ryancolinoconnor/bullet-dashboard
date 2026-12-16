@@ -16,7 +16,11 @@ import {
 	WorkspaceLeaf,
 } from "obsidian";
 import { ChukIndex } from "./chukIndex";
+import { badgeFor, CardMode, CardRule, DEFAULT_RULES, normFolder, parseByMode, ruleFor } from "./cards";
 import { Chuk, filterChuks, toggleTaskLine } from "./parser";
+
+/** File cards longer than this get a "more" button. */
+const PREVIEW_CHARS = 300;
 
 export const VIEW_TYPE_CHUK = "chuk-feed";
 
@@ -30,6 +34,8 @@ interface ChukSettings {
 	pageSize: number;
 	currentNoteOnly: boolean;
 	compact: boolean;
+	/** Card sources: how notes under each folder become cards. Most specific folder wins. */
+	rules: CardRule[];
 }
 
 const DEFAULT_SETTINGS: ChukSettings = {
@@ -40,7 +46,10 @@ const DEFAULT_SETTINGS: ChukSettings = {
 	pageSize: 100,
 	currentNoteOnly: false,
 	compact: true,
+	rules: DEFAULT_RULES,
 };
+
+const BULLETS_RULE: CardRule = { folder: "", mode: "bullets", label: "" };
 
 /**
  * Read-only view of existing bullets. The only write the plugin ever makes is
@@ -60,12 +69,21 @@ export default class ChukPlugin extends Plugin {
 			list: () => this.sourceFiles(),
 			include: (f) => this.inSource(f),
 			mayHaveChuks: (f) => {
+				// Whole-note and paragraph sources are always read; bullet sources need list items.
+				if (this.ruleFor(f.path).mode !== "bullets") return true;
 				const meta = this.app.metadataCache.getFileCache(f);
 				// No metadata yet: read it to be safe. Otherwise skip files with no list items at all.
 				if (!meta) return true;
 				return !!meta.listItems?.length;
 			},
 			read: (f) => this.app.vault.cachedRead(f),
+			parse: (content, f) => {
+				const rule = this.ruleFor(f.path);
+				const cards = parseByMode(rule.mode, content, f.path, f.stat.mtime, f.stat.ctime);
+				const badge = badgeFor(f.path, rule);
+				for (const c of cards) c.source = badge;
+				return cards;
+			},
 		});
 
 		this.registerView(VIEW_TYPE_CHUK, (leaf) => new ChukView(leaf, this));
@@ -124,6 +142,24 @@ export default class ChukPlugin extends Plugin {
 
 	async loadSettings() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+		const rules = Array.isArray(this.settings.rules) ? this.settings.rules : DEFAULT_RULES;
+		this.settings.rules = rules
+			.filter((r) => r && typeof r.folder === "string")
+			.map((r) => ({
+				folder: r.folder,
+				mode: (["bullets", "paragraphs", "file"].includes(r.mode) ? r.mode : "bullets") as CardMode,
+				label: typeof r.label === "string" ? r.label : "",
+			}));
+	}
+
+	/** The card-source rule for a path. Notes no rule covers fall back to bullets (used by "current note only"). */
+	ruleFor(path: string): CardRule {
+		return ruleFor(path, this.settings.rules) ?? BULLETS_RULE;
+	}
+
+	/** Is any rule covering this path? Notes outside every rule are left out of the feed. */
+	private covered(path: string): boolean {
+		return ruleFor(path, this.settings.rules) !== null;
 	}
 
 	private reindexSoon = debounce(() => {
@@ -160,7 +196,7 @@ export default class ChukPlugin extends Plugin {
 		if (file.extension !== "md") return false;
 		const s = this.settings;
 		if (s.source === "note") return file.path === this.notePath();
-		if (this.excluded(file.path)) return false;
+		if (this.excluded(file.path) || !this.covered(file.path)) return false;
 		if (s.source === "folder") {
 			const folder = normalizePath(s.folderPath.trim());
 			if (!folder || folder === "/") return true;
@@ -181,14 +217,14 @@ export default class ChukPlugin extends Plugin {
 	async feed(): Promise<{ chuks: Chuk[]; empty: string }> {
 		if (this.settings.currentNoteOnly) {
 			const f = this.activePath ? this.app.vault.getAbstractFileByPath(this.activePath) : null;
-			if (!(f instanceof TFile) || f.extension !== "md") return { chuks: [], empty: "Open a note to see its bullets." };
-			return { chuks: await this.index.forFile(f), empty: "No bullets in this note." };
+			if (!(f instanceof TFile) || f.extension !== "md") return { chuks: [], empty: "Open a note to see its cards." };
+			return { chuks: await this.index.forFile(f), empty: "No cards in this note." };
 		}
 		if (this.settings.source === "note" && !this.sourceFiles().length) {
 			return { chuks: [], empty: `${this.notePath()} not found. Change the source in Chuk settings.` };
 		}
 		await this.index.build();
-		return { chuks: this.index.all(), empty: "No bullets found." };
+		return { chuks: this.index.all(), empty: "No cards found. Check the card sources in Chuk settings." };
 	}
 
 	async toggleTask(chuk: Chuk): Promise<void> {
@@ -279,6 +315,25 @@ function shortDate(ms: number): string {
 	return m.format("MMM D, YYYY");
 }
 
+/** First ~PREVIEW_CHARS characters, cut at a word or line break, with any open code fence closed. */
+export function preview(text: string): string {
+	let cut = text.slice(0, PREVIEW_CHARS);
+	const ws = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("\n"));
+	if (ws > PREVIEW_CHARS * 0.6) cut = cut.slice(0, ws);
+	cut = cut.trimEnd() + " …";
+	if ((cut.match(/^[ \t]*(```|~~~)/gm) ?? []).length % 2 === 1) cut += "\n```";
+	return cut;
+}
+
+function quoteToken(v: string): string {
+	return /\s/.test(v) ? `"${v}"` : v;
+}
+
+function addToken(query: string, token: string): string {
+	if (query.toLowerCase().includes(token.toLowerCase())) return query;
+	return (query.trim() + " " + token).trim();
+}
+
 class ChukView extends ItemView {
 	private plugin: ChukPlugin;
 	private chuks: Chuk[] = [];
@@ -327,7 +382,7 @@ class ChukView extends ItemView {
 		const sInput = search.createEl("input", {
 			type: "search",
 			cls: "chuk-search-input",
-			attr: { placeholder: "Search  #tag  path:  file:  is:open", "aria-label": "Search bullets", spellcheck: "false" },
+			attr: { placeholder: "Search  #tag  source:  path:  is:open", "aria-label": "Search cards", spellcheck: "false" },
 		});
 		this.searchEl = sInput;
 		this.countEl = search.createSpan({ cls: "chuk-count" });
@@ -417,7 +472,7 @@ class ChukView extends ItemView {
 		this.lastMode = mode;
 		if (!this.plugin.index.built && !this.plugin.settings.currentNoteOnly && !this.chuks.length) {
 			this.listEl.empty();
-			this.listEl.createDiv({ cls: "chuk-empty", text: "Gathering bullets…" });
+			this.listEl.createDiv({ cls: "chuk-empty", text: "Gathering cards…" });
 		}
 		try {
 			const { chuks, empty } = await this.plugin.feed();
@@ -425,7 +480,7 @@ class ChukView extends ItemView {
 			this.emptyText = empty;
 		} catch (err) {
 			console.error("Chuk: failed to load", err);
-			new Notice("Chuk: failed to load bullets (see console).");
+			new Notice("Chuk: failed to load cards (see console).");
 		} finally {
 			this.loading = false;
 		}
@@ -435,6 +490,13 @@ class ChukView extends ItemView {
 			this.pending = false;
 			void this.reload();
 		}
+	}
+
+	private setQuery(q: string) {
+		this.query = q;
+		this.searchEl.value = q;
+		this.shown = 0;
+		this.renderList();
 	}
 
 	private toggleTag(tag: string) {
@@ -502,12 +564,12 @@ class ChukView extends ItemView {
 			filtered ? `${items.length.toLocaleString()} / ${this.chuks.length.toLocaleString()}` : this.chuks.length.toLocaleString(),
 		);
 		if (!items.length) {
-			list.createDiv({ cls: "chuk-empty", text: this.chuks.length ? "No bullets match." : this.emptyText });
+			list.createDiv({ cls: "chuk-empty", text: this.chuks.length ? "No cards match." : this.emptyText });
 			return;
 		}
 		const page = this.plugin.settings.pageSize || 150;
 		this.shown = Math.min(Math.max(this.shown, page), items.length);
-		const showPaths = !this.plugin.settings.currentNoteOnly && this.plugin.settings.source !== "note";
+		const showPaths = !this.plugin.settings.currentNoteOnly;
 		const todo = items.slice(0, this.shown);
 
 		// Paint the first screenful now, the rest over the next frames, so typing never waits.
@@ -551,11 +613,32 @@ class ChukView extends ItemView {
 				void this.plugin.toggleTask(c);
 			});
 		}
-		const body = row.createDiv({ cls: "chuk-body markdown-rendered" });
-		void MarkdownRenderer.render(this.app, c.text, body, c.path, scope).then(() => {
-			if (!this.plugin.settings.compact) return;
-			requestAnimationFrame(() => body.toggleClass("is-clipped", body.scrollHeight > body.clientHeight + 1));
-		});
+		const main = row.createDiv({ cls: "chuk-main" });
+		if (c.kind === "file") {
+			card.addClass("is-file");
+			if (c.title) main.createDiv({ cls: "chuk-title", text: c.title });
+		}
+		const body = main.createDiv({ cls: "chuk-body markdown-rendered" });
+		const long = c.kind === "file" && c.text.length > PREVIEW_CHARS;
+		const paint = (text: string) => {
+			body.empty();
+			void MarkdownRenderer.render(this.app, text, body, c.path, scope).then(() => {
+				if (!this.plugin.settings.compact || body.hasClass("is-expanded")) return;
+				requestAnimationFrame(() => body.toggleClass("is-clipped", body.scrollHeight > body.clientHeight + 1));
+			});
+		};
+		paint(long ? preview(c.text) : c.text);
+		if (long) {
+			const btn = main.createEl("button", { cls: "chuk-expand", text: "more" });
+			btn.addEventListener("click", (e) => {
+				e.stopPropagation();
+				const open = !body.hasClass("is-expanded");
+				body.toggleClass("is-expanded", open);
+				body.removeClass("is-clipped");
+				btn.setText(open ? "less" : "more");
+				paint(open ? c.text : preview(c.text));
+			});
+		}
 
 		const meta = card.createDiv({ cls: "chuk-meta" });
 		const tagsEl = meta.createDiv({ cls: "chuk-card-tags" });
@@ -567,11 +650,11 @@ class ChukView extends ItemView {
 			});
 		}
 		const right = meta.createDiv({ cls: "chuk-when" });
-		if (showPath) {
-			right.createSpan({
-				cls: "chuk-file",
-				text: c.path.replace(/\.md$/, "").split("/").pop() ?? "",
-				attr: { title: c.path },
+		if (showPath && c.source) {
+			const badge = right.createSpan({ cls: "chuk-source", text: c.source, attr: { title: c.path } });
+			badge.addEventListener("click", (e) => {
+				e.stopPropagation();
+				this.setQuery(addToken(this.query, "source:" + quoteToken(c.source)));
 			});
 		}
 		right.createSpan({
@@ -580,13 +663,13 @@ class ChukView extends ItemView {
 			attr: {
 				title:
 					moment(c.date).format(c.dateSource === "marker" ? "YYYY-MM-DD HH:mm" : "YYYY-MM-DD") +
-					(c.dateSource === "mtime" ? " (file modified)" : ""),
+					(c.dateSource === "mtime" ? " (file modified)" : c.dateSource === "ctime" ? " (file created)" : ""),
 			},
 		});
 
 		card.addEventListener("click", (e) => {
 			const t = e.target as HTMLElement;
-			if (t.closest("a, input, button, .chuk-tag")) return;
+			if (t.closest("a, input, button, .chuk-tag, .chuk-source")) return;
 			if (window.getSelection()?.toString()) return; // let people select text
 			void this.plugin.openChuk(c, e.ctrlKey || e.metaKey);
 		});
@@ -605,7 +688,7 @@ class ChukSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Source")
-			.setDesc("Where Chuk looks for bullets. Every top-level bullet becomes one card. Chuk never adds notes or text.")
+			.setDesc("Which notes Chuk reads. How each note becomes cards is set under Card sources below. Chuk never adds notes or text.")
 			.addDropdown((d) =>
 				d
 					.addOption("vault", "The whole vault")
@@ -653,6 +736,8 @@ class ChukSettingTab extends PluginSettingTab {
 				);
 		}
 
+		this.renderRules(containerEl);
+
 		new Setting(containerEl)
 			.setName("Current note only")
 			.setDesc("Show only the bullets of the note you're looking at. Same as the file button in the feed.")
@@ -675,6 +760,71 @@ class ChukSettingTab extends PluginSettingTab {
 					s.pageSize = n;
 					await this.plugin.saveSettings(false);
 				}
+			}),
+		);
+	}
+
+	private renderRules(containerEl: HTMLElement) {
+		const rules = this.plugin.settings.rules;
+		new Setting(containerEl)
+			.setName("Card sources")
+			.setDesc(
+				"How notes become cards, per folder. The most specific folder wins; an empty folder means the whole vault. " +
+					"Bullets: each top-level bullet is a card. Paragraphs: each blank-line-separated block is a card. " +
+					"Whole note: each note is one card (dated by frontmatter created/date, else when the file was created). " +
+					"Notes no rule covers are left out. The label is the badge on each card; search it with source:label.",
+			)
+			.setHeading();
+		const save = () => void this.plugin.saveSettings();
+		rules.forEach((rule, i) => {
+			const row = new Setting(containerEl).setClass("chuk-rule");
+			row.setName(rule.folder.trim() ? normFolder(rule.folder) : "Whole vault");
+			row.addText((t) =>
+				t
+					.setPlaceholder("Folder (empty = whole vault)")
+					.setValue(rule.folder)
+					.onChange((v) => {
+						rule.folder = v;
+						row.setName(v.trim() ? normFolder(v) : "Whole vault");
+						save();
+					}),
+			);
+			row.addDropdown((d) =>
+				d
+					.addOption("bullets", "Bullets")
+					.addOption("paragraphs", "Paragraphs")
+					.addOption("file", "Whole note")
+					.setValue(rule.mode)
+					.onChange((v) => {
+						rule.mode = v as CardMode;
+						save();
+					}),
+			);
+			row.addText((t) =>
+				t
+					.setPlaceholder("Label (optional)")
+					.setValue(rule.label)
+					.onChange((v) => {
+						rule.label = v;
+						save();
+					}),
+			);
+			row.addExtraButton((b) =>
+				b
+					.setIcon("trash")
+					.setTooltip("Remove rule")
+					.onClick(() => {
+						rules.splice(i, 1);
+						save();
+						this.display();
+					}),
+			);
+		});
+		new Setting(containerEl).addButton((b) =>
+			b.setButtonText("Add rule").onClick(() => {
+				rules.push({ folder: "", mode: "file", label: "" });
+				save();
+				this.display();
 			}),
 		);
 	}

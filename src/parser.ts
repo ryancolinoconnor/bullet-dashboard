@@ -1,7 +1,8 @@
 // Pure parsing helpers for Chuk. No Obsidian or Node imports so it runs
 // anywhere (desktop, mobile, unit tests).
 
-export type DateSource = "marker" | "heading" | "inline" | "mtime";
+export type DateSource = "marker" | "heading" | "inline" | "frontmatter" | "ctime" | "mtime";
+export type CardKind = "bullet" | "paragraph" | "file";
 
 /** Optional timestamp marker on a bullet (wins over other dates): <!-- chuk:2026-12-16T13:45 --> */
 const MARKER_RE = /[ \t]*<!--\s*chuk:(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})\s*-->/;
@@ -42,19 +43,25 @@ export interface Chuk {
 	/** Lowercased text and tags, precomputed so filtering 30k+ chuks per keystroke stays instant. */
 	lower: string;
 	tagsLower: string[];
+	/** How this card was cut from its note. */
+	kind: CardKind;
+	/** Badge text (rule label, or note name); set by the plugin from the card-source rules. */
+	source: string;
+	/** Note title for whole-note cards. */
+	title?: string;
 }
 
-const LIST_RE = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+export const LIST_RE = /^([-*+]|\d{1,9}[.)])([ \t]+|$)/;
 const TASK_RE = /^\[(.)\][ \t]+/;
-const HEADING_RE = /^(#{1,6})[ \t]+(.*?)[ \t#]*$/;
-const FENCE_RE = /^[ \t]*(`{3,}|~{3,})/;
+export const HEADING_RE = /^(#{1,6})[ \t]+(.*?)[ \t#]*$/;
+export const FENCE_RE = /^[ \t]*(`{3,}|~{3,})/;
 
 const MONTHS: Record<string, number> = {
 	jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
 	jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
 };
 
-function validYMD(y: number, m: number, d: number): number | null {
+export function validYMD(y: number, m: number, d: number): number | null {
 	if (m < 1 || m > 12 || d < 1 || d > 31) return null;
 	const dt = new Date(y, m - 1, d);
 	if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
@@ -62,6 +69,11 @@ function validYMD(y: number, m: number, d: number): number | null {
 }
 
 /** Find a date anywhere in a string: 2026-12-16, 2026/12/16, Dec 16 2026, 16 December 2026. */
+/** Note name without folders or extension. */
+export function noteName(path: string): string {
+	return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+}
+
 export function findDate(s: string): number | null {
 	let m = s.match(/(?:^|\D)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/);
 	if (m) {
@@ -336,6 +348,8 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 			tags,
 			lower: text.toLowerCase(),
 			tagsLower: tags.map((t) => t.toLowerCase()),
+			kind: "bullet",
+			source: noteName(path),
 			task,
 			date,
 			dateSource,
@@ -367,7 +381,7 @@ export interface Filter {
 export type IsFlag = "task" | "done" | "open";
 
 export interface Term {
-	kind: "word" | "tag" | "path" | "file" | "is";
+	kind: "word" | "tag" | "path" | "file" | "is" | "source";
 	value: string;
 	negate: boolean;
 }
@@ -385,6 +399,7 @@ export function parseQuery(query: string): Term[] {
 		let kind: Term["kind"] = "word";
 		if (key === "path" || key === "folder") kind = "path";
 		else if (key === "file") kind = "file";
+		else if (key === "source" || key === "src") kind = "source";
 		else if (key === "tag") kind = "tag";
 		else if (key === "is" && (value === "task" || value === "done" || value === "open")) kind = "is";
 		else if (key) value = key + ":" + value; // unknown key: search it literally
@@ -421,6 +436,8 @@ function matchTerm(c: Chuk, t: Term): boolean {
 			return c.path.toLowerCase().includes(t.value);
 		case "file":
 			return baseName(c.path).includes(t.value);
+		case "source":
+			return c.source.toLowerCase().includes(t.value);
 		case "is":
 			if (t.value === "task") return c.task !== null;
 			if (t.value === "done") return !!c.task?.checked;
@@ -430,7 +447,7 @@ function matchTerm(c: Chuk, t: Term): boolean {
 
 /**
  * Case-insensitive; every term must match (AND). Supports words, "phrases", #tag / tag:x,
- * path:folder, file:name, is:task / is:done / is:open, and -term to exclude.
+ * path:folder, file:name, source:badge, is:task / is:done / is:open, and -term to exclude.
  */
 export function filterChuks(chuks: Chuk[], filter: Filter): Chuk[] {
 	const terms = parseQuery(filter.query);

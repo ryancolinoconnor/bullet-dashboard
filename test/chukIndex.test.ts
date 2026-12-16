@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ChukIndex, IndexIO } from "../src/chukIndex";
+import { parseByMode, ruleFor, CardRule } from "../src/cards";
 
 interface F {
 	path: string;
@@ -126,5 +127,34 @@ describe("ChukIndex", () => {
 		const t2 = Date.now();
 		expect(t1 - t0).toBeLessThan(3000);
 		expect(t2 - t1).toBeLessThan(200);
+	});
+
+	it("uses the parse hook per rule (whole-note memos alongside bullets)", async () => {
+		const rules: CardRule[] = [
+			{ folder: "", mode: "bullets", label: "" },
+			{ folder: "Murlivo", mode: "file", label: "Voice memo" },
+		];
+		const files = [
+			file("Daily/d.md", "- bullet one\n- bullet two", 5),
+			file("Murlivo/m1.md", "---\ncreated: 2026-03-04T08:15\n---\nI was thinking about the trip", 5, false),
+		];
+		const io: IndexIO<F> = {
+			list: () => files,
+			include: () => true,
+			mayHaveChuks: (f) => ruleFor(f.path, rules)?.mode !== "bullets" || f.hasLists !== false,
+			read: async (f) => f.content,
+			parse: (content, f) => {
+				const r = ruleFor(f.path, rules)!;
+				return parseByMode(r.mode, content, f.path, f.stat.mtime, 0).map((c) => ({ ...c, source: r.label || c.source }));
+			},
+		};
+		const index = new ChukIndex<F>(io);
+		await index.build();
+		const all = index.all();
+		expect(all).toHaveLength(3);
+		const memo = all.find((c) => c.kind === "file")!;
+		expect(memo.source).toBe("Voice memo");
+		expect(memo.text).toBe("I was thinking about the trip");
+		expect((await index.forFile(files[1])).length).toBe(1);
 	});
 });

@@ -5,7 +5,7 @@ import { Chuk, parseChuks, sortChuks } from "./parser";
 
 export interface IndexFile {
 	path: string;
-	stat: { mtime: number };
+	stat: { mtime: number; ctime?: number };
 }
 
 export interface IndexIO<F extends IndexFile> {
@@ -16,6 +16,8 @@ export interface IndexIO<F extends IndexFile> {
 	/** Cheap pre-check (metadataCache listItems). false = skip without reading. */
 	mayHaveChuks(file: F): boolean;
 	read(file: F): Promise<string>;
+	/** Cut a note into cards (per card-source rule). Default: bullets. */
+	parse?(content: string, file: F): Chuk[];
 }
 
 const BATCH = 64;
@@ -31,6 +33,10 @@ export class ChukIndex<F extends IndexFile> {
 	reads = 0;
 
 	constructor(private io: IndexIO<F>) {}
+
+	private parse(content: string, file: F): Chuk[] {
+		return this.io.parse ? this.io.parse(content, file) : parseChuks(content, file.path, file.stat.mtime);
+	}
 
 	clear() {
 		this.entries.clear();
@@ -75,7 +81,7 @@ export class ChukIndex<F extends IndexFile> {
 		const content = await this.io.read(file);
 		this.reads++;
 		if (gen !== this.gen) return false;
-		this.entries.set(file.path, { mtime: file.stat.mtime, chuks: parseChuks(content, file.path, file.stat.mtime) });
+		this.entries.set(file.path, { mtime: file.stat.mtime, chuks: this.parse(content, file) });
 		this.sorted = null;
 		return true;
 	}
@@ -101,7 +107,7 @@ export class ChukIndex<F extends IndexFile> {
 		if (hit && hit.mtime === file.stat.mtime) return sortChuks(hit.chuks);
 		const content = await this.io.read(file);
 		this.reads++;
-		return sortChuks(parseChuks(content, file.path, file.stat.mtime));
+		return sortChuks(this.parse(content, file));
 	}
 
 	/** Flat, newest-first stream of every indexed chuk (sorted lazily, cached until a change). */
