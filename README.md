@@ -92,6 +92,10 @@ deletes existing text.
   to Card max lines. Works with mouse and touch (on touch screens the grip stays faintly
   visible). Sizes are remembered per card in the plugin's data, keyed by note and card content,
   so moving a bullet to another line keeps its size. Editing the bullet's text resets it.
+- **Open on startup** (setting, off by default) with **Startup location** (Main tab or Right
+  sidebar): opens the dashboard by itself when Obsidian starts. If Obsidian already restored a
+  dashboard from your last session, that one is shown instead of opening a second copy. A main
+  tab opens next to the note you had open and never replaces it.
 - **Group outlines** (setting, on by default): a top-level bullet with bullets indented one
   level under it is a group. Since the children are part of the parent's card, that card gets
   an outline and a rail beside the indented bullets, in a colour hashed from the note path and

@@ -22,6 +22,7 @@ import { appendBullet, bulletText, DailyOptions, dailyNotePath, fillTemplate, te
 import { CardSizes, MIN_SIZE_EM } from "./cardSizes";
 import { cardKey, EditStamps } from "./editStamps";
 import { groupOf } from "./groups";
+import { cleanLocation, startupAction, StartupLocation } from "./startup";
 import { clampLines, DEFAULT_MAX_LINES, MAX_MAX_LINES, MIN_MAX_LINES, PREVIEW_CHARS, previewChars } from "./cardLines";
 import { Chuk, filterChuks, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
 
@@ -43,6 +44,9 @@ interface BulletDashboardSettings {
 	maxLines: number;
 	/** Outline a bullet and its one-level-down children in a colour hashed from the parent bullet. */
 	groupOutlines: boolean;
+	/** Open the dashboard by itself when Obsidian starts. */
+	openOnStartup: boolean;
+	startupLocation: StartupLocation;
 	/** Card sources: how notes under each folder become cards. Most specific folder wins. */
 	rules: CardRule[];
 	/** "all" cards, or only "tasks" (filtered by taskFilter). */
@@ -62,6 +66,8 @@ const DEFAULT_SETTINGS: BulletDashboardSettings = {
 	compact: true,
 	maxLines: DEFAULT_MAX_LINES,
 	groupOutlines: true,
+	openOnStartup: false,
+	startupLocation: "tab",
 	rules: DEFAULT_RULES,
 	view: "all",
 	taskFilter: "open",
@@ -115,6 +121,7 @@ export default class BulletDashboardPlugin extends Plugin {
 		}, this.stamps);
 
 		this.registerView(VIEW_TYPE_BD, (leaf) => new BulletDashboardView(leaf, this));
+		this.app.workspace.onLayoutReady(() => void this.openOnStartup());
 		this.addRibbonIcon("sticky-note", "Open Bullet Dashboard", () => this.activateView("sidebar"));
 		this.addCommand({ id: "open-feed", name: "Open feed in sidebar", callback: () => this.activateView("sidebar") });
 		this.addCommand({ id: "open-feed-tab", name: "Open feed in new tab", callback: () => this.activateView("tab") });
@@ -210,6 +217,8 @@ export default class BulletDashboardPlugin extends Plugin {
 		if (this.settings.sort !== "edited") this.settings.sort = "date";
 		this.settings.maxLines = clampLines(this.settings.maxLines);
 		this.settings.groupOutlines = this.settings.groupOutlines !== false;
+		this.settings.openOnStartup = this.settings.openOnStartup === true;
+		this.settings.startupLocation = cleanLocation(this.settings.startupLocation);
 		const ex = Array.isArray(this.settings.excludedFolders) ? this.settings.excludedFolders.map(String) : [];
 		if (typeof oldExclude === "string") ex.push(...oldExclude.split(","));
 		this.settings.excludedFolders = ex.map((f) => f.trim()).filter(Boolean);
@@ -444,6 +453,24 @@ export default class BulletDashboardPlugin extends Plugin {
 	 * Show the feed and focus its search box (or the add box, or nothing).
 	 * "existing": reuse an open feed (sidebar or tab), else open in the sidebar.
 	 */
+	/** Startup: show a restored dashboard, or open one; never a second copy, never replace the open note. */
+	async openOnStartup() {
+		const { workspace } = this.app;
+		const restored = workspace.getLeavesOfType(VIEW_TYPE_BD).map((leaf) => ({
+			leaf,
+			inSidebar: leaf.getRoot() === workspace.rightSplit || leaf.getRoot() === workspace.leftSplit,
+		}));
+		const act = startupAction(this.settings.openOnStartup, this.settings.startupLocation, restored);
+		if (act.kind === "none") return;
+		if (act.kind === "open") {
+			// "tab" opens a new tab next to the current note (getLeaf("tab")), so nothing is replaced.
+			await this.activateView(act.where === "sidebar" ? "sidebar" : "tab", "none");
+			return;
+		}
+		await workspace.revealLeaf(act.leaf);
+		if (act.leaf.getRoot() === workspace.rootSplit) workspace.setActiveLeaf(act.leaf, { focus: true });
+	}
+
 	async activateView(where: "sidebar" | "tab" | "existing", focus: "search" | "add" | "none" = "search") {
 		const { workspace } = this.app;
 		let leaf: WorkspaceLeaf | null = null;
@@ -1133,6 +1160,28 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 					s.compact = v;
 					await this.plugin.saveSettings(false);
 				}),
+			);
+		new Setting(containerEl)
+			.setName("Open on startup")
+			.setDesc("Open the dashboard by itself when Obsidian starts. If it is already open from last time, that one is shown instead of a second copy.")
+			.addToggle((t) =>
+				t.setValue(s.openOnStartup).onChange(async (v) => {
+					s.openOnStartup = v;
+					await this.plugin.saveSettings(false);
+				}),
+			);
+		new Setting(containerEl)
+			.setName("Startup location")
+			.setDesc("Where Open on startup puts the dashboard. A main tab opens next to your note; it never replaces it.")
+			.addDropdown((d) =>
+				d
+					.addOption("tab", "Main tab")
+					.addOption("sidebar", "Right sidebar")
+					.setValue(s.startupLocation)
+					.onChange(async (v) => {
+						s.startupLocation = cleanLocation(v);
+						await this.plugin.saveSettings(false);
+					}),
 			);
 		new Setting(containerEl)
 			.setName("Group outlines")
