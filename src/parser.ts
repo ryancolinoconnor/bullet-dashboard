@@ -51,6 +51,8 @@ export interface Chuk {
 	title?: string;
 	/** Last time this card's content was seen changing (epoch ms); file mtime when never seen. */
 	edited?: number;
+	/** Bullets nested one indent level under this top-level bullet (its group). 0/undefined = none. */
+	children?: number;
 }
 
 export type SortMode = "date" | "edited";
@@ -201,6 +203,25 @@ function isBlockStart(line: string): boolean {
 	);
 }
 
+/** Bullets one indent level under the parent: unindented list items in its dedented children. */
+export function countChildBullets(children: string[]): number {
+	let n = 0;
+	let fence = "";
+	for (const l of children) {
+		const f = l.match(FENCE_RE);
+		if (fence) {
+			if (f && f[1][0] === fence) fence = "";
+			continue;
+		}
+		if (f) {
+			fence = f[1][0];
+			continue;
+		}
+		if (indentWidth(l) === 0 && LIST_RE.test(l)) n++;
+	}
+	return n;
+}
+
 /**
  * Parse every top-level list item in a markdown file into a chuk.
  * Nested bullets, indented lines and lazy continuation lines belong to their parent.
@@ -321,6 +342,7 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 		const children = dedent(lines.slice(start + 1, end + 1));
 		// Trim trailing blank child lines.
 		while (children.length && children[children.length - 1].trim() === "") children.pop();
+		const childCount = countChildBullets(children);
 		const rawText = [first, ...children].join("\n");
 		const md = markerDate(rawText);
 		const text = stripMarkers(rawText);
@@ -358,6 +380,7 @@ export function parseChuks(content: string, path: string, mtime: number): Chuk[]
 			task,
 			date,
 			dateSource,
+			...(childCount ? { children: childCount } : {}),
 		});
 		i = end + 1;
 	}

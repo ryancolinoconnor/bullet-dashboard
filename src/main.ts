@@ -19,7 +19,9 @@ import {
 import { ChukIndex } from "./chukIndex";
 import { badgeFor, CardMode, CardRule, DEFAULT_RULES, normFolder, parseByMode, ruleFor } from "./cards";
 import { appendBullet, bulletText, DailyOptions, dailyNotePath, fillTemplate, templatePath } from "./daily";
-import { EditStamps } from "./editStamps";
+import { CardSizes, MIN_SIZE_EM } from "./cardSizes";
+import { cardKey, EditStamps } from "./editStamps";
+import { groupOf } from "./groups";
 import { clampLines, DEFAULT_MAX_LINES, MAX_MAX_LINES, MIN_MAX_LINES, PREVIEW_CHARS, previewChars } from "./cardLines";
 import { Chuk, filterChuks, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
 
@@ -39,6 +41,8 @@ interface BulletDashboardSettings {
 	compact: boolean;
 	/** Compact cards: how many lines a card shows before it's clipped (3-30). */
 	maxLines: number;
+	/** Outline a bullet and its one-level-down children in a colour hashed from the parent bullet. */
+	groupOutlines: boolean;
 	/** Card sources: how notes under each folder become cards. Most specific folder wins. */
 	rules: CardRule[];
 	/** "all" cards, or only "tasks" (filtered by taskFilter). */
@@ -57,6 +61,7 @@ const DEFAULT_SETTINGS: BulletDashboardSettings = {
 	currentNoteOnly: false,
 	compact: true,
 	maxLines: DEFAULT_MAX_LINES,
+	groupOutlines: true,
 	rules: DEFAULT_RULES,
 	view: "all",
 	taskFilter: "open",
@@ -81,6 +86,9 @@ export default class BulletDashboardPlugin extends Plugin {
 	stamps!: EditStamps;
 	/** Write stamps at most every few seconds while you type (no timer reset, so it always lands). */
 	private saveStampsSoon = debounce(() => void this.persist(), STAMP_SAVE_MS, false);
+	/** Per-card heights from dragging a card's grip. */
+	sizes!: CardSizes;
+	saveSizesSoon = debounce(() => void this.persist(), 1000, true);
 
 	async onload() {
 		await this.loadSettings();
@@ -140,20 +148,27 @@ export default class BulletDashboardPlugin extends Plugin {
 				}
 				const changed = await this.index.update(file);
 				if (this.stamps.dirty) this.saveStampsSoon();
+				if (changed && this.sizes.has(file.path)) {
+					// Drop sizes of cards whose content is gone (edited or deleted bullets).
+					this.sizes.prune(file.path, (await this.index.forFile(file)).map(cardKey));
+					if (this.sizes.dirty) this.saveSizesSoon();
+				}
 				if (changed || isActive) this.refreshSoon();
 			}),
 		);
 		this.registerEvent(
 			this.app.vault.on("delete", (f) => {
 				this.stamps.remove(f.path);
-				if (this.stamps.dirty) this.saveStampsSoon();
+				this.sizes.remove(f.path);
+				if (this.stamps.dirty || this.sizes.dirty) this.saveStampsSoon();
 				if (this.index.remove(f.path) || f.path === this.activePath) this.refreshSoon();
 			}),
 		);
 		this.registerEvent(
 			this.app.vault.on("rename", async (f, oldPath) => {
 				this.stamps.rename(oldPath, f.path);
-				if (this.stamps.dirty) this.saveStampsSoon();
+				this.sizes.rename(oldPath, f.path);
+				if (this.stamps.dirty || this.sizes.dirty) this.saveStampsSoon();
 				let changed = this.index.remove(oldPath);
 				if (oldPath === this.activePath) this.activePath = f.path;
 				// A rename is not an edit: don't stamp its bullets "now".
@@ -171,27 +186,30 @@ export default class BulletDashboardPlugin extends Plugin {
 	}
 
 	onunload() {
-		if (this.stamps?.dirty) void this.persist();
+		if (this.stamps?.dirty || this.sizes?.dirty) void this.persist();
 		this.index?.clear();
 	}
 
-	/** data.json = settings plus the per-bullet edit stamps. */
+	/** data.json = settings plus the per-bullet edit stamps and card sizes. */
 	async persist() {
 		this.stamps.dirty = false;
-		await this.saveData({ ...this.settings, editStamps: this.stamps.toJSON() });
+		this.sizes.dirty = false;
+		await this.saveData({ ...this.settings, editStamps: this.stamps.toJSON(), cardSizes: this.sizes.toJSON() });
 	}
 
 	async loadSettings() {
-		const data = ((await this.loadData()) ?? {}) as Partial<BulletDashboardSettings> & { editStamps?: unknown };
-		const { editStamps, ...restAll } = data;
+		const data = ((await this.loadData()) ?? {}) as Partial<BulletDashboardSettings> & { editStamps?: unknown; cardSizes?: unknown };
+		const { editStamps, cardSizes, ...restAll } = data;
 		// Old comma-separated "exclude" string becomes the excluded-folders list.
 		const { exclude: oldExclude, ...rest } = restAll as typeof restAll & { exclude?: unknown };
 		this.stamps = new EditStamps(editStamps);
+		this.sizes = new CardSizes(cardSizes);
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, rest);
 		if (this.settings.view !== "tasks") this.settings.view = "all";
 		if (!["open", "done", "any"].includes(this.settings.taskFilter)) this.settings.taskFilter = "open";
 		if (this.settings.sort !== "edited") this.settings.sort = "date";
 		this.settings.maxLines = clampLines(this.settings.maxLines);
+		this.settings.groupOutlines = this.settings.groupOutlines !== false;
 		const ex = Array.isArray(this.settings.excludedFolders) ? this.settings.excludedFolders.map(String) : [];
 		if (typeof oldExclude === "string") ex.push(...oldExclude.split(","));
 		this.settings.excludedFolders = ex.map((f) => f.trim()).filter(Boolean);
@@ -873,6 +891,12 @@ class BulletDashboardView extends ItemView {
 		if (c.task) card.addClass("is-task");
 		if (c.kind === "file") card.addClass("is-note");
 		if (c.task?.checked) card.addClass("is-done");
+		const key = cardKey(c);
+		const group = this.plugin.settings.groupOutlines ? groupOf(c) : null;
+		if (group) {
+			card.addClass("is-grouped");
+			card.style.setProperty("--bd-group-hue", String(group.hue));
+		}
 
 		const row = card.createDiv({ cls: "bd-row" });
 		if (c.task) {
@@ -892,11 +916,26 @@ class BulletDashboardView extends ItemView {
 		const body = main.createDiv({ cls: "bd-body markdown-rendered" });
 		const chars = previewChars(this.plugin.settings.maxLines);
 		const long = c.kind === "file" && c.text.length > chars;
+		// A dragged size (in em) beats Card max lines; "more" still shows everything.
+		let size = this.plugin.sizes.get(c.path, key);
+		const applySize = () => {
+			if (size === undefined || body.hasClass("is-expanded")) body.style.removeProperty("max-height");
+			else body.style.maxHeight = size + "em";
+			body.toggleClass("is-sized", size !== undefined);
+		};
+		const checkClip = () =>
+			requestAnimationFrame(() =>
+				body.toggleClass(
+					"is-clipped",
+					!body.hasClass("is-expanded") && body.scrollHeight > body.clientHeight + 1,
+				),
+			);
+		applySize();
 		const paint = (text: string) => {
 			body.empty();
 			void MarkdownRenderer.render(this.app, text, body, c.path, scope).then(() => {
-				if (!this.plugin.settings.compact || body.hasClass("is-expanded")) return;
-				requestAnimationFrame(() => body.toggleClass("is-clipped", body.scrollHeight > body.clientHeight + 1));
+				if ((!this.plugin.settings.compact && size === undefined) || body.hasClass("is-expanded")) return;
+				checkClip();
 			});
 		};
 		paint(long ? preview(c.text, chars) : c.text);
@@ -907,6 +946,7 @@ class BulletDashboardView extends ItemView {
 				const open = !body.hasClass("is-expanded");
 				body.toggleClass("is-expanded", open);
 				body.removeClass("is-clipped");
+				applySize();
 				btn.setText(open ? "less" : "more");
 				paint(open ? c.text : preview(c.text, chars));
 			});
@@ -942,11 +982,88 @@ class BulletDashboardView extends ItemView {
 			right.createSpan({ cls: "bd-date", text: shortDate(c.date), attr: { title: dateTitle } });
 		}
 
+		this.addGrip(card, body, c, key, {
+			get: () => size,
+			set: (em) => {
+				size = em;
+				applySize();
+				checkClip();
+			},
+		});
+
 		card.addEventListener("click", (e) => {
 			const t = e.target as HTMLElement;
-			if (t.closest("a, input, button, .bd-tag, .bd-source")) return;
+			if (t.closest("a, input, button, .bd-tag, .bd-source, .bd-grip")) return;
+			if (Date.now() - this.resizedAt < 400) return; // the click that ends a drag isn't a tap
 			if (window.getSelection()?.toString()) return; // let people select text
 			void this.plugin.openChuk(c, e.ctrlKey || e.metaKey);
+		});
+	}
+
+	/** When the last grip drag ended, so its trailing click doesn't open the note. */
+	private resizedAt = 0;
+
+	/**
+	 * Bottom-edge grip: drag to set this card's height (min ~2 lines, no max), double-click to
+	 * reset to Card max lines. Pointer events, so mouse, pen and touch all work.
+	 */
+	private addGrip(
+		card: HTMLElement,
+		body: HTMLElement,
+		c: Chuk,
+		key: string,
+		size: { get: () => number | undefined; set: (em: number | undefined) => void },
+	) {
+		const grip = card.createDiv({
+			cls: "bd-grip",
+			attr: { "aria-label": "Drag to resize. Double-click to reset.", role: "separator", "aria-orientation": "horizontal" },
+		});
+		const save = (em: number | null) => {
+			this.plugin.sizes.set(c.path, key, em);
+			if (this.plugin.sizes.dirty) this.plugin.saveSizesSoon();
+		};
+		grip.addEventListener("pointerdown", (e) => {
+			if (e.button !== 0) return;
+			e.preventDefault();
+			e.stopPropagation();
+			const fontPx = parseFloat(getComputedStyle(body).fontSize) || 14;
+			const startY = e.clientY;
+			const startH = body.getBoundingClientRect().height;
+			let moved = false;
+			let em: number | undefined;
+			grip.setPointerCapture(e.pointerId);
+			card.addClass("is-resizing");
+			const move = (ev: PointerEvent) => {
+				const dy = ev.clientY - startY;
+				if (!moved && Math.abs(dy) < 3) return;
+				moved = true;
+				em = Math.max(MIN_SIZE_EM, (startH + dy) / fontPx);
+				body.removeClass("is-clipped");
+				body.addClass("is-sized");
+				body.style.maxHeight = em + "em";
+			};
+			const end = () => {
+				grip.removeEventListener("pointermove", move);
+				grip.removeEventListener("pointerup", end);
+				grip.removeEventListener("pointercancel", end);
+				if (grip.hasPointerCapture(e.pointerId)) grip.releasePointerCapture(e.pointerId);
+				card.removeClass("is-resizing");
+				if (!moved || em === undefined) return;
+				this.resizedAt = Date.now();
+				save(em);
+				size.set(this.plugin.sizes.get(c.path, key));
+			};
+			grip.addEventListener("pointermove", move);
+			grip.addEventListener("pointerup", end);
+			grip.addEventListener("pointercancel", end);
+		});
+		grip.addEventListener("click", (e) => e.stopPropagation());
+		grip.addEventListener("dblclick", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			this.resizedAt = Date.now();
+			save(null);
+			size.set(undefined);
 		});
 	}
 }
@@ -1014,6 +1131,18 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 			.addToggle((t) =>
 				t.setValue(s.compact).onChange(async (v) => {
 					s.compact = v;
+					await this.plugin.saveSettings(false);
+				}),
+			);
+		new Setting(containerEl)
+			.setName("Group outlines")
+			.setDesc(
+				"Outline a bullet that has bullets indented one level under it, in a colour picked from the parent bullet. " +
+					"The same parent always gets the same colour. Lone bullets get no outline.",
+			)
+			.addToggle((t) =>
+				t.setValue(s.groupOutlines).onChange(async (v) => {
+					s.groupOutlines = v;
 					await this.plugin.saveSettings(false);
 				}),
 			);

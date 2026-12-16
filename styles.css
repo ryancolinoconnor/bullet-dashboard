@@ -429,7 +429,11 @@
 .bd-list.is-compact .bd-body.is-expanded {
 	max-height: none;
 }
-.bd-list.is-compact .bd-body.is-clipped {
+.bd-body.is-sized {
+	overflow: hidden;
+}
+.bd-list.is-compact .bd-body.is-clipped,
+.bd-body.is-sized.is-clipped {
 	-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), transparent);
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), transparent);
 }
@@ -541,4 +545,77 @@
 .bd-exclude-add {
 	border-top: none !important;
 	padding-top: 0 !important;
+}
+
+/* Group outline: a bullet with children one level down, coloured from its parent bullet.
+   Fixed saturation/lightness with alpha so it reads on light and dark themes without shouting. */
+.bd-card.is-grouped {
+	--bd-group: hsla(var(--bd-group-hue), 62%, 55%, 0.55);
+	--bd-group-soft: hsla(var(--bd-group-hue), 62%, 55%, 0.35);
+	border-color: var(--bd-group);
+	box-shadow: inset 3px 0 0 var(--bd-group), 0 1px 1px rgba(0, 0, 0, 0.03);
+}
+.bd-card.is-grouped:hover {
+	border-color: hsla(var(--bd-group-hue), 62%, 55%, 0.85);
+	box-shadow: inset 3px 0 0 hsla(var(--bd-group-hue), 62%, 55%, 0.85), 0 4px 14px rgba(0, 0, 0, 0.08);
+}
+/* The indented bullets themselves: a soft rail in the group colour. */
+.bd-card.is-grouped .bd-body > ul,
+.bd-card.is-grouped .bd-body > ol {
+	border-left: 2px solid var(--bd-group-soft);
+	border-radius: 0 0 0 2px;
+}
+.bd-card.is-grouped .bd-body > p + ul,
+.bd-card.is-grouped .bd-body > p + ol {
+	margin-left: 2px;
+}
+/* Task/note stripe sits inside the group outline. */
+.bd-card.is-grouped.is-task::before,
+.bd-card.is-grouped.is-note::before {
+	left: 4px;
+}
+
+/* Resize grip on the bottom edge: drag for height, double-click to reset. */
+.bd-grip {
+	position: absolute;
+	left: 50%;
+	bottom: 0;
+	width: 44px;
+	height: 12px;
+	transform: translateX(-50%);
+	cursor: ns-resize;
+	touch-action: none;
+	opacity: 0;
+	transition: opacity 120ms ease;
+	z-index: 1;
+}
+.bd-grip::after {
+	content: "";
+	position: absolute;
+	left: 10px;
+	right: 10px;
+	bottom: 3px;
+	height: 3px;
+	border-radius: 3px;
+	background: var(--text-faint);
+}
+.bd-card:hover .bd-grip,
+.bd-card.is-resizing .bd-grip {
+	opacity: 0.7;
+}
+.bd-grip:hover::after,
+.bd-card.is-resizing .bd-grip::after {
+	background: var(--interactive-accent);
+}
+.bd-card.is-resizing {
+	transform: none;
+	cursor: ns-resize;
+	user-select: none;
+}
+@media (hover: none) {
+	.bd-grip {
+		opacity: 0.35;
+		height: 18px;
+		width: 56px;
+	}
 }

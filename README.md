@@ -87,6 +87,16 @@ deletes existing text.
 - **Compact cards** (setting, on by default): long bullets are clipped and fade out at the bottom.
 - **Card max lines** (setting, 3–30, default 10): how tall a compact card can get before it is
   clipped. Long file cards also preview more text when this is higher.
+- **Resize a card**: hover a card and drag the small grip on its bottom edge to make that card
+  taller or shorter (at least about 2 lines, no upper limit). Double-click the grip to go back
+  to Card max lines. Works with mouse and touch (on touch screens the grip stays faintly
+  visible). Sizes are remembered per card in the plugin's data, keyed by note and card content,
+  so moving a bullet to another line keeps its size. Editing the bullet's text resets it.
+- **Group outlines** (setting, on by default): a top-level bullet with bullets indented one
+  level under it is a group. Since the children are part of the parent's card, that card gets
+  an outline and a rail beside the indented bullets, in a colour hashed from the note path and
+  the parent bullet's line. The same parent always gets the same colour, and editing a child
+  doesn't change it. Bullets with no children get no outline.
 - **Performance**: one scan when the feed first opens (files with no list items per Obsidian's
   metadata cache are skipped), a per-file cache, then only changed files are re-parsed. Tested
   with 32,000 synthetic bullets.
