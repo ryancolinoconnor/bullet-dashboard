@@ -39,8 +39,14 @@ deletes existing text.
 - **Cards**: rendered markdown, tag pills, a source badge, a short date and a task checkbox.
   Tasks get a green stripe, whole-note cards (e.g. voice memos) a purple one. Click a card to
   jump to that line.
-- **Source** (settings): the whole vault (default), a folder, or a single note. Exclude folders
-  with a comma-separated list.
+- **Source** (settings): the whole vault (default), a folder, or a single note.
+- **Excluded folders** (settings, empty by default): one folder per line, or pick one from the
+  autocomplete box under it. Cards in those folders and all their subfolders never show in the
+  feed, search results, tag chips or counts. Matching respects folder boundaries (`voice` hides
+  `voice/…` but not `voice-notes/…`), ignores case and leading/trailing slashes. To look inside
+  one anyway, search `path:folder` (e.g. `path:voice`); a negated `-path:` doesn't reveal it.
+  Changes apply instantly (no re-scan): excluded notes are still indexed, then filtered out
+  before search. An old comma-separated exclude list is migrated into this setting.
 - **Card sources** (settings): rules of folder + mode. The most specific folder wins (an exact
   note path beats any folder); notes no rule covers are left out. Modes:
   - *Bullets* (default rule, whole vault): each top-level bullet is a card.

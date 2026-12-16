@@ -20,7 +20,7 @@ import { ChukIndex } from "./chukIndex";
 import { badgeFor, CardMode, CardRule, DEFAULT_RULES, normFolder, parseByMode, ruleFor } from "./cards";
 import { appendBullet, bulletText, DailyOptions, dailyNotePath, fillTemplate, templatePath } from "./daily";
 import { EditStamps } from "./editStamps";
-import { Chuk, filterChuks, SortMode, TaskView, toggleTaskLine } from "./parser";
+import { Chuk, filterChuks, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
 
 /** File cards longer than this get a "more" button. */
 const PREVIEW_CHARS = 300;
@@ -33,7 +33,8 @@ interface BulletDashboardSettings {
 	source: SourceMode;
 	notePath: string;
 	folderPath: string;
-	exclude: string;
+	/** Folders hidden from the feed and search (reachable with path:). One per entry. */
+	excludedFolders: string[];
 	pageSize: number;
 	currentNoteOnly: boolean;
 	compact: boolean;
@@ -50,7 +51,7 @@ const DEFAULT_SETTINGS: BulletDashboardSettings = {
 	source: "vault",
 	notePath: "Inbox.md",
 	folderPath: "",
-	exclude: "",
+	excludedFolders: [],
 	pageSize: 100,
 	currentNoteOnly: false,
 	compact: true,
@@ -180,12 +181,17 @@ export default class BulletDashboardPlugin extends Plugin {
 
 	async loadSettings() {
 		const data = ((await this.loadData()) ?? {}) as Partial<BulletDashboardSettings> & { editStamps?: unknown };
-		const { editStamps, ...rest } = data;
+		const { editStamps, ...restAll } = data;
+		// Old comma-separated "exclude" string becomes the excluded-folders list.
+		const { exclude: oldExclude, ...rest } = restAll as typeof restAll & { exclude?: unknown };
 		this.stamps = new EditStamps(editStamps);
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, rest);
 		if (this.settings.view !== "tasks") this.settings.view = "all";
 		if (!["open", "done", "any"].includes(this.settings.taskFilter)) this.settings.taskFilter = "open";
 		if (this.settings.sort !== "edited") this.settings.sort = "date";
+		const ex = Array.isArray(this.settings.excludedFolders) ? this.settings.excludedFolders.map(String) : [];
+		if (typeof oldExclude === "string") ex.push(...oldExclude.split(","));
+		this.settings.excludedFolders = ex.map((f) => f.trim()).filter(Boolean);
 		const rules = Array.isArray(this.settings.rules) ? this.settings.rules : DEFAULT_RULES;
 		this.settings.rules = rules
 			.filter((r) => r && typeof r.folder === "string")
@@ -239,19 +245,20 @@ export default class BulletDashboardPlugin extends Plugin {
 		return p;
 	}
 
-	private excluded(path: string): boolean {
-		return this.settings.exclude
-			.split(",")
-			.map((s) => s.trim().replace(/^\/+|\/+$/g, ""))
-			.filter(Boolean)
-			.some((ex) => path === ex || path.startsWith(ex + "/"));
+	/** Normalized excluded folders (cached until the setting changes). */
+	private exCache: { src: string; list: string[] } = { src: "", list: [] };
+	excluded(): string[] {
+		const src = this.settings.excludedFolders.join("\n");
+		if (src !== this.exCache.src) this.exCache = { src, list: normExcluded(this.settings.excludedFolders) };
+		return this.exCache.list;
 	}
 
 	inSource(file: TFile): boolean {
 		if (file.extension !== "md") return false;
 		const s = this.settings;
 		if (s.source === "note") return file.path === this.notePath();
-		if (this.excluded(file.path) || !this.covered(file.path)) return false;
+		// Excluded folders are still indexed (so path: can reach them); the feed hides them.
+		if (!this.covered(file.path)) return false;
 		if (s.source === "folder") {
 			const folder = normalizePath(s.folderPath.trim());
 			if (!folder || folder === "/") return true;
@@ -474,6 +481,10 @@ function addToken(query: string, token: string): string {
 class BulletDashboardView extends ItemView {
 	private plugin: BulletDashboardPlugin;
 	private chuks: Chuk[] = [];
+	/** chuks minus excluded folders: what the feed shows with no path: search. */
+	private base: Chuk[] = [];
+	private baseKey = "";
+	private baseSrc: Chuk[] | null = null;
 	private emptyText = "";
 	private query = "";
 	private selected: string[] = [];
@@ -728,11 +739,22 @@ class BulletDashboardView extends ItemView {
 		this.renderList();
 	}
 
+	private baseCards(): Chuk[] {
+		const ex = this.plugin.excluded();
+		const key = ex.join("\n");
+		if (this.baseKey !== key || this.baseSrc !== this.chuks) {
+			this.base = withoutExcluded(this.chuks, ex);
+			this.baseKey = key;
+			this.baseSrc = this.chuks;
+		}
+		return this.base;
+	}
+
 	private renderTags() {
 		const bar = this.tagBarEl;
 		bar.empty();
 		const counts = new Map<string, { tag: string; n: number }>();
-		for (const c of this.chuks) {
+		for (const c of this.baseCards()) {
 			for (const t of c.tags) {
 				const k = t.toLowerCase();
 				const e = counts.get(k);
@@ -798,14 +820,16 @@ class BulletDashboardView extends ItemView {
 		list.toggleClass("is-compact", this.plugin.settings.compact);
 		const s = this.plugin.settings;
 		const tasks = s.view === "tasks" ? s.taskFilter : null;
-		const items = this.floatRecent(filterChuks(this.chuks, { query: this.query, tags: this.selected, tasks }));
+		const excluded = this.plugin.excluded();
+		const items = this.floatRecent(filterChuks(this.chuks, { query: this.query, tags: this.selected, tasks, excluded }));
+		const total = this.baseCards().length;
 		const filtered = !!this.query.trim() || this.selected.length > 0 || !!tasks;
 		this.countEl?.setText(
-			filtered ? `${items.length.toLocaleString()} / ${this.chuks.length.toLocaleString()}` : this.chuks.length.toLocaleString(),
+			filtered ? `${items.length.toLocaleString()} / ${total.toLocaleString()}` : total.toLocaleString(),
 		);
 		if (!items.length) {
 			const none = tasks ? (tasks === "done" ? "No done tasks." : tasks === "open" ? "No open tasks. 🎉" : "No tasks.") : "No cards match.";
-			list.createDiv({ cls: "bd-empty", text: this.chuks.length ? none : this.emptyText });
+			list.createDiv({ cls: "bd-empty", text: this.chuks.length ? (total ? none : "Every card is in an excluded folder. Search path:folder to see them.") : this.emptyText });
 			return;
 		}
 		const page = this.plugin.settings.pageSize || 150;
@@ -969,17 +993,7 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 					}),
 				);
 		}
-		if (s.source !== "note") {
-			new Setting(containerEl)
-				.setName("Exclude folders")
-				.setDesc("Comma-separated, e.g. Templates, Archive")
-				.addText((t) =>
-					t.setValue(s.exclude).onChange(async (v) => {
-						s.exclude = v;
-						await this.plugin.saveSettings();
-					}),
-				);
-		}
+		if (s.source !== "note") this.renderExcluded(containerEl);
 
 		this.renderRules(containerEl);
 
@@ -1007,6 +1021,51 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 				}
 			}),
 		);
+	}
+
+	private renderExcluded(containerEl: HTMLElement) {
+		const s = this.plugin.settings;
+		const save = () => void this.plugin.saveSettings(false); // no reindex: the feed re-filters at once
+		new Setting(containerEl)
+			.setName("Excluded folders")
+			.setDesc(
+				"One folder per line. Cards in these folders and their subfolders are hidden from the feed and search. " +
+					"Search path:folder to see them anyway.",
+			)
+			.addTextArea((t) => {
+				t.setPlaceholder("Templates\nArchive")
+					.setValue(s.excludedFolders.join("\n"))
+					.onChange((v) => {
+						s.excludedFolders = v.split("\n").map((x) => x.trim()).filter(Boolean);
+						save();
+					});
+				t.inputEl.rows = 3;
+				t.inputEl.addClass("bd-exclude-input");
+			});
+		// Cheap folder picker: a text box with the vault's folders as autocomplete.
+		const listId = "bd-folder-list";
+		new Setting(containerEl).setClass("bd-exclude-add").addText((t) => {
+			const dl = containerEl.createEl("datalist", { attr: { id: listId } });
+			for (const f of this.app.vault.getAllLoadedFiles()) if (f instanceof TFolder && f.path !== "/") dl.createEl("option", { attr: { value: f.path } });
+			t.setPlaceholder("Pick a folder to exclude…");
+			t.inputEl.setAttr("list", listId);
+			const add = () => {
+				const v = t.getValue().trim().replace(/^\/+|\/+$/g, "");
+				if (!v) return;
+				if (!normExcluded(s.excludedFolders).includes(v.toLowerCase())) s.excludedFolders.push(v);
+				save();
+				this.display();
+			};
+			t.inputEl.addEventListener("keydown", (e) => {
+				if (e.key === "Enter") {
+					e.preventDefault();
+					add();
+				}
+			});
+			t.inputEl.addEventListener("change", () => {
+				if (normExcluded([t.getValue()]).length && this.app.vault.getAbstractFileByPath(normalizePath(t.getValue().trim())) instanceof TFolder) add();
+			});
+		});
 	}
 
 	private renderRules(containerEl: HTMLElement) {

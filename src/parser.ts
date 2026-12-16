@@ -388,6 +388,43 @@ export interface Filter {
 	tags: string[];
 	/** Tasks-only view: open, done or any task. Omitted/null = all cards. */
 	tasks?: TaskView | null;
+	/** Excluded folders (from normExcluded). Hidden unless a path: term points into them. */
+	excluded?: string[];
+}
+
+/** Clean an excluded-folder list: one per entry, slashes trimmed, lowercased, deduped, no empties. */
+export function normExcluded(folders: string[] | string): string[] {
+	const list = typeof folders === "string" ? folders.split(/[\n,]/) : folders;
+	const out: string[] = [];
+	for (const f of list) {
+		const n = String(f ?? "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+		if (n && !out.includes(n)) out.push(n);
+	}
+	return out;
+}
+
+/** The excluded folder a note lives in (folder itself or a subfolder), or null. Folder-boundary aware. */
+export function excludedBy(path: string, excluded: string[]): string | null {
+	const p = path.toLowerCase();
+	for (const f of excluded) if (p.startsWith(f + "/")) return f;
+	return null;
+}
+
+/** Does a path: term point at (or into, or is a prefix of) this excluded folder? */
+function reveals(term: string, folder: string): boolean {
+	const t = term.replace(/\/+$/g, "");
+	return !!t && (folder.startsWith(t) || t.startsWith(folder + "/") || t === folder);
+}
+
+/** Cards outside every excluded folder (the base feed, before any search). */
+export function withoutExcluded(chuks: Chuk[], excluded: string[]): Chuk[] {
+	if (!excluded.length) return chuks;
+	const memo = new Map<string, boolean>();
+	return chuks.filter((c) => {
+		let hide = memo.get(c.path);
+		if (hide === undefined) memo.set(c.path, (hide = excludedBy(c.path, excluded) !== null));
+		return !hide;
+	});
 }
 
 export type IsFlag = "task" | "done" | "open";
@@ -465,9 +502,19 @@ export function filterChuks(chuks: Chuk[], filter: Filter): Chuk[] {
 	const terms = parseQuery(filter.query);
 	for (const t of filter.tags) terms.push({ kind: "tag", value: t.toLowerCase(), negate: false });
 	if (filter.tasks) terms.push({ kind: "is", value: filter.tasks === "any" ? "task" : filter.tasks, negate: false });
-	if (!terms.length) return chuks;
+	const excluded = filter.excluded ?? [];
+	// Excluded folders an explicit path: term asks for stay visible; the rest are hidden.
+	const pathTerms = terms.filter((t) => t.kind === "path" && !t.negate).map((t) => t.value);
+	const hidden = excluded.filter((f) => !pathTerms.some((t) => reveals(t, f)));
+	if (!terms.length && !hidden.length) return chuks;
+	const memo = new Map<string, boolean>();
 	const out: Chuk[] = [];
 	outer: for (const c of chuks) {
+		if (hidden.length) {
+			let hide = memo.get(c.path);
+			if (hide === undefined) memo.set(c.path, (hide = excludedBy(c.path, hidden) !== null));
+			if (hide) continue;
+		}
 		for (const t of terms) if (matchTerm(c, t) === t.negate) continue outer;
 		out.push(c);
 	}

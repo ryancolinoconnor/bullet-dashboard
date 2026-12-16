@@ -530,3 +530,14 @@
 .bd-rule .setting-item-control {
 	flex-wrap: wrap;
 }
+
+.bd-exclude-input {
+	width: 100%;
+	min-width: 220px;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+}
+.bd-exclude-add {
+	border-top: none !important;
+	padding-top: 0 !important;
+}
