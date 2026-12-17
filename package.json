@@ -1,6 +1,6 @@
 {
   "name": "bullet-dashboard",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Every bullet is a little card. A fast, searchable dashboard of the bullets, tasks and notes already in your vault, sortable by date or last edit.",
   "main": "main.js",
   "scripts": {

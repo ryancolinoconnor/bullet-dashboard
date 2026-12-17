@@ -44,29 +44,41 @@ export function rowBands(rects: Rect[], pad = 0, tol = 2): Band[] {
 }
 
 /**
- * Split bands into runs that read as one shape: consecutive rows whose x ranges overlap. Within a
- * run each band is stretched down to the next band's top, so the rows join with no gap.
+ * Join a group's row bands into one stack of horizontal slabs that touch top to bottom, so the
+ * group always traces as ONE connected shape however its cards wrap:
+ * - consecutive rows that overlap horizontally: the upper band is stretched down to the lower
+ *   band's top (the 0.8.1 look);
+ * - rows that don't overlap (e.g. last column of one row, then the first column of the next): a
+ *   bridge slab fills the gutter between them, spanning from the leftmost to the rightmost x of
+ *   both bands, giving a Z / S shape.
+ * Consecutive slabs always overlap in x and share an edge in y, which is what runPolygon needs.
  */
-export function bandRuns(bands: Band[]): Band[][] {
-	const runs: Band[][] = [];
-	let cur: Band[] = [];
+export function connectBands(bands: Band[]): Band[] {
+	const out: Band[] = [];
 	for (const raw of bands) {
 		const b = { ...raw };
-		const prev = cur[cur.length - 1];
-		if (prev && Math.max(prev.l, b.l) < Math.min(prev.r, b.r) && b.t >= prev.t) {
-			if (prev.b < b.t) prev.b = b.t;
-			else if (prev.b > b.t) b.t = prev.b;
-			cur.push(b);
-		} else {
-			if (cur.length) runs.push(cur);
-			cur = [b];
+		const prev = out[out.length - 1];
+		if (prev) {
+			if (b.t < prev.b) b.t = prev.b;
+			if (Math.max(prev.l, b.l) < Math.min(prev.r, b.r)) {
+				prev.b = b.t;
+			} else {
+				// Bridge through the gutter; at least 1px tall so the shape never pinches to a point.
+				const bridge = { l: Math.min(prev.l, b.l), r: Math.max(prev.r, b.r), t: prev.b, b: Math.max(b.t, prev.b + 1) };
+				if (b.t < bridge.b) b.t = bridge.b;
+				out.push(bridge);
+			}
+			if (b.b <= b.t) b.b = b.t + 1;
 		}
+		out.push(b);
 	}
-	if (cur.length) runs.push(cur);
-	return runs;
+	return out;
 }
 
-/** Clockwise rectilinear polygon around a run of stacked bands, with redundant points removed. */
+/**
+ * Clockwise rectilinear polygon around a stack of slabs (each touching the next, overlapping it in
+ * x), with redundant points removed.
+ */
 export function runPolygon(run: Band[]): Pt[] {
 	if (!run.length) return [];
 	const pts: Pt[] = [[run[0].l, run[0].t], [run[0].r, run[0].t]];
@@ -133,9 +145,10 @@ export function roundedPath(pts: Pt[], radius: number): string {
 	return d + "Z";
 }
 
-/** Everything the view needs for one group: SVG path data and where to pin its label. */
+/** Everything the view needs for one group: one closed SVG path and where to pin its label. */
 export function groupOutline(rects: Rect[], pad: number, radius: number): { d: string; label: Band | null } {
-	const runs = bandRuns(rowBands(rects, pad));
-	const d = runs.map((run) => roundedPath(runPolygon(run), radius)).join("");
-	return { d, label: runs.length ? runs[0][0] : null };
+	const bands = rowBands(rects, pad);
+	if (!bands.length) return { d: "", label: null };
+	const label = { ...bands[0] };
+	return { d: roundedPath(runPolygon(connectBands(bands)), radius), label };
 }
