@@ -33,7 +33,7 @@ describe("card sizes", () => {
 		const after = parseCards("- Groceries\n\t- milk\n- new one\n- first", "a.md", 0);
 		const s = new CardSizes();
 		s.set("a.md", cardKey(before[1]), 20);
-		const moved = after.find((c) => c.text.startsWith("Groceries"))!;
+		const moved = after.find((c) => c.text.startsWith("milk"))!;
 		expect(moved.line).not.toBe(before[1].line);
 		expect(s.get("a.md", cardKey(moved))).toBe(20);
 	});

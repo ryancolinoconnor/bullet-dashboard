@@ -17,7 +17,7 @@ const MTIME = new Date(2026, 0, 1, 12).getTime();
 const day = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime();
 
 describe("parseCards: items and nesting", () => {
-	it("treats each top-level bullet as one card, children belong to parent", () => {
+	it("treats each top-level bullet as one card; a bullet with child bullets becomes a group of child cards", () => {
 		const md = [
 			"- first",
 			"  - child a",
@@ -29,9 +29,13 @@ describe("parseCards: items and nesting", () => {
 			"2) fifth",
 		].join("\n");
 		const cs = parseCards(md, "Card.md", MTIME);
-		expect(cs.map((c) => c.line)).toEqual([0, 4, 5, 6, 7]);
+		expect(cs.map((c) => c.line)).toEqual([1, 4, 5, 6, 7]);
 		expect(cs[0].endLine).toBe(3);
-		expect(cs[0].text).toBe("first\n- child a\n  - grandchild\ncontinuation");
+		expect(cs[0].rawLine).toBe("  - child a");
+		expect(cs[0].text).toBe("child a\n  - grandchild\ncontinuation");
+		expect(cs[0].group?.label).toBe("first");
+		expect(cs[0].group?.line).toBe(0);
+		expect(cs[1].group).toBeUndefined();
 		expect(cs[1].text).toBe("second");
 		expect(cs[3].text).toBe("fourth");
 	});

@@ -21,10 +21,10 @@ import { badgeFor, CardMode, CardRule, DEFAULT_RULES, normFolder, parseByMode, r
 import { appendBullet, bulletText, DailyOptions, dailyNotePath, fillTemplate, templatePath } from "./daily";
 import { CardSizes, MIN_SIZE_EM } from "./cardSizes";
 import { cardKey, EditStamps } from "./editStamps";
-import { groupOf } from "./groups";
+import { buildFeed, FeedItem, feedCardCount } from "./groups";
 import { cleanLocation, startupAction, StartupLocation } from "./startup";
 import { clampLines, DEFAULT_MAX_LINES, MAX_MAX_LINES, MIN_MAX_LINES, PREVIEW_CHARS, previewChars } from "./cardLines";
-import { Card, filterCards, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
+import { Card, CardGroup, filterCards, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
 
 
 export const VIEW_TYPE_BD = "bullet-dashboard-feed";
@@ -42,7 +42,7 @@ interface BulletDashboardSettings {
 	compact: boolean;
 	/** Compact cards: how many lines a card shows before it's clipped (3-30). */
 	maxLines: number;
-	/** Outline a bullet and its one-level-down children in a colour hashed from the parent bullet. */
+	/** Show a top-level bullet as a hash-coloured outline (with its text as a header) around its child cards. */
 	groupOutlines: boolean;
 	/** Open the dashboard by itself when Obsidian starts. */
 	openOnStartup: boolean;
@@ -319,7 +319,7 @@ export default class BulletDashboardPlugin extends Plugin {
 		return { cards: this.index.all(this.settings.sort), empty: "No cards found. Check the card sources in Bullet Dashboard settings." };
 	}
 
-	async toggleTask(card: Card): Promise<void> {
+	async toggleTask(card: Pick<Card, "path" | "line" | "rawLine">): Promise<void> {
 		const file = this.app.vault.getAbstractFileByPath(card.path);
 		if (!(file instanceof TFile)) return;
 		let ok = false;
@@ -350,7 +350,7 @@ export default class BulletDashboardPlugin extends Plugin {
 		}
 	}
 
-	async openCard(card: Card, newLeaf: boolean) {
+	async openCard(card: Pick<Card, "path" | "line">, newLeaf: boolean) {
 		const file = this.app.vault.getAbstractFileByPath(card.path);
 		if (!(file instanceof TFile)) return;
 		const leaf = this.app.workspace.getLeaf(newLeaf ? "tab" : false);
@@ -885,26 +885,42 @@ class BulletDashboardView extends ItemView {
 		const page = this.plugin.settings.pageSize || 150;
 		this.shown = Math.min(Math.max(this.shown, page), items.length);
 		const showPaths = !this.plugin.settings.currentNoteOnly;
-		const todo = items.slice(0, this.shown);
+		// Groups sit where their best child sorts and are never split across pages, so a page holds
+		// at least `shown` cards (or all of them).
+		const feed = buildFeed(items, this.plugin.settings.groupOutlines);
+		const todo: FeedItem[] = [];
+		let cardsShown = 0;
+		for (const it of feed) {
+			if (cardsShown >= this.shown) break;
+			todo.push(it);
+			cardsShown += it.kind === "card" ? 1 : it.cards.length;
+		}
 
 		// Paint the first screenful now, the rest over the next frames, so typing never waits.
 		const FIRST = 24;
 		const CHUNK = 40;
-		const more = items.length > this.shown ? items.length - this.shown : 0;
+		const more = items.length - cardsShown;
 		const addMore = () => {
-			if (!more) return;
+			if (more <= 0) return;
 			const btn = list.createEl("button", { cls: "bd-more", text: `Show more (${more.toLocaleString()})` });
 			btn.addEventListener("click", () => {
-				this.shown += page;
+				this.shown = cardsShown + page;
 				this.renderList();
 			});
 		};
-		for (const c of todo.slice(0, FIRST)) this.renderCard(list, c, scope, showPaths);
-		let i = FIRST;
+		const paintItem = (it: FeedItem) => {
+			if (it.kind === "card") this.renderCard(list, it.card, scope, showPaths);
+			else this.renderGroup(list, it, scope, showPaths);
+		};
+		let i = 0;
+		for (let painted = 0; i < todo.length && painted < FIRST; i++) {
+			paintItem(todo[i]);
+			painted += feedCardCount([todo[i]]);
+		}
 		const step = () => {
 			if (gen !== this.renderGen) return;
 			const end = Math.min(i + CHUNK, todo.length);
-			for (; i < end; i++) this.renderCard(list, todo[i], scope, showPaths);
+			for (; i < end; i++) paintItem(todo[i]);
 			if (i < todo.length) requestAnimationFrame(step);
 			else addMore();
 		};
@@ -912,18 +928,54 @@ class BulletDashboardView extends ItemView {
 		else addMore();
 	}
 
-	private renderCard(list: HTMLElement, c: Card, scope: Component, showPath: boolean) {
+	/**
+	 * A top-level bullet with child bullets: a thin outline in its hash colour, the parent's text
+	 * as a small header (tick it if it's a task, click to open it), and each child as a full card.
+	 */
+	private renderGroup(
+		list: HTMLElement,
+		it: Extract<FeedItem, { kind: "group" }>,
+		scope: Component,
+		showPath: boolean,
+	) {
+		const g: CardGroup = it.group;
+		const box = list.createDiv({ cls: "bd-group" });
+		box.dataset.path = it.path;
+		box.style.setProperty("--bd-group-hue", String(it.hue));
+		const head = box.createDiv({ cls: "bd-group-head" });
+		if (g.task) {
+			head.addClass("is-task");
+			if (g.task.checked) head.addClass("is-done");
+			const cb = head.createEl("input", { type: "checkbox", cls: "task-list-item-checkbox bd-check" });
+			cb.checked = g.task.checked;
+			cb.addEventListener("click", (e) => {
+				e.stopPropagation();
+				cb.disabled = true;
+				void this.plugin.toggleTask({ path: it.path, line: g.line, rawLine: g.rawLine });
+			});
+		}
+		const label = head.createDiv({ cls: "bd-group-label markdown-rendered" });
+		if (g.label) void MarkdownRenderer.render(this.app, g.label, label, it.path, scope);
+		else label.setText("…");
+		head.createSpan({ cls: "bd-group-count", text: String(it.cards.length) });
+		head.addEventListener("click", (e) => {
+			const t = e.target as HTMLElement;
+			if (t.closest("a, input, button")) return;
+			if (window.getSelection()?.toString()) return;
+			void this.plugin.openCard({ path: it.path, line: g.line }, e.ctrlKey || e.metaKey);
+		});
+		const inner = box.createDiv({ cls: "bd-group-cards" });
+		for (const c of it.cards) this.renderCard(inner, c, scope, showPath, true);
+	}
+
+	private renderCard(list: HTMLElement, c: Card, scope: Component, showPath: boolean, inGroup = false) {
 		const card = list.createDiv({ cls: "bd-card" });
 		card.dataset.path = c.path;
 		if (c.task) card.addClass("is-task");
 		if (c.kind === "file") card.addClass("is-note");
 		if (c.task?.checked) card.addClass("is-done");
 		const key = cardKey(c);
-		const group = this.plugin.settings.groupOutlines ? groupOf(c) : null;
-		if (group) {
-			card.addClass("is-grouped");
-			card.style.setProperty("--bd-group-hue", String(group.hue));
-		}
+		if (inGroup) card.addClass("is-child");
 
 		const row = card.createDiv({ cls: "bd-row" });
 		if (c.task) {
@@ -981,7 +1033,10 @@ class BulletDashboardView extends ItemView {
 
 		const meta = card.createDiv({ cls: "bd-meta" });
 		const tagsEl = meta.createDiv({ cls: "bd-card-tags" });
+		// Inside a group the parent's tags are in its header; show only the card's own tags.
+		const inherited = inGroup && c.group ? new Set(c.group.tags.map((t) => t.toLowerCase())) : null;
 		for (const t of c.tags) {
+			if (inherited?.has(t.toLowerCase()) && !c.lower.includes("#" + t.toLowerCase())) continue;
 			const chip = tagsEl.createSpan({ cls: "bd-tag", text: "#" + t });
 			chip.addEventListener("click", (e) => {
 				e.stopPropagation();
@@ -1186,8 +1241,9 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("Group outlines")
 			.setDesc(
-				"Outline a bullet that has bullets indented one level under it, in a colour picked from the parent bullet. " +
-					"The same parent always gets the same colour. Lone bullets get no outline.",
+				"Each bullet indented one level under a top-level bullet is its own card. With this on, those cards sit " +
+					"inside a thin outline in a colour picked from the parent bullet, with the parent's text as a header. " +
+					"Off: the same cards, shown loose in the feed.",
 			)
 			.addToggle((t) =>
 				t.setValue(s.groupOutlines).onChange(async (v) => {

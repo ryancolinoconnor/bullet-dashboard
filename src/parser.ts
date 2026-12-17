@@ -56,8 +56,28 @@ export interface Card {
 	title?: string;
 	/** Last time this card's content was seen changing (epoch ms); file mtime when never seen. */
 	edited?: number;
-	/** Bullets nested one indent level under this top-level bullet (its group). 0/undefined = none. */
-	children?: number;
+	/**
+	 * Set when this card is a depth-1 child of a top-level bullet. That parent bullet is not a card
+	 * itself: it is the group (header + outline) its child cards are shown in.
+	 */
+	group?: CardGroup;
+}
+
+/** The top-level bullet a child card belongs to. Shared (same object) by all its child cards. */
+export interface CardGroup {
+	/** Unique within the vault: path + parent line number. */
+	key: string;
+	/** 0-based line of the parent bullet. */
+	line: number;
+	/** The parent's raw line, exactly as in the file. */
+	rawLine: string;
+	/** Header markdown: the parent's own text (first line plus any prose before its first child). */
+	label: string;
+	/** Lowercased label, so a query that matches the parent shows the whole group. */
+	lower: string;
+	/** The parent's own tags; child cards inherit them (already merged into their tags). */
+	tags: string[];
+	task: { checked: boolean; status: string } | null;
 }
 
 export type SortMode = "date" | "edited";
@@ -228,6 +248,92 @@ export function countChildBullets(children: string[]): number {
 }
 
 /**
+ * Split a parent's dedented child lines into its own header lines and one segment per bullet
+ * one indent level down. A segment runs from its bullet to the line before the next one (deeper
+ * bullets, indented prose and code belong to it). Returns [] segments when there are no child bullets.
+ */
+export function splitChildren(children: string[]): { header: number; segments: [number, number][] } {
+	const starts: number[] = [];
+	let fence = "";
+	children.forEach((l, k) => {
+		const f = l.match(FENCE_RE);
+		if (fence) {
+			if (f && f[1][0] === fence) fence = "";
+			return;
+		}
+		if (f) {
+			fence = f[1][0];
+			return;
+		}
+		if (indentWidth(l) === 0 && LIST_RE.test(l)) starts.push(k);
+	});
+	const segments: [number, number][] = starts.map((s, n) => {
+		let e = n + 1 < starts.length ? starts[n + 1] - 1 : children.length - 1;
+		while (e > s && children[e].trim() === "") e--;
+		return [s, e];
+	});
+	return { header: starts.length ? starts[0] : children.length, segments };
+}
+
+function takeTask(first: string): { task: { checked: boolean; status: string }; len: number } | null {
+	const tm = first.match(TASK_RE);
+	return tm ? { task: { status: tm[1], checked: tm[1] !== " " }, len: tm[0].length } : null;
+}
+
+/**
+ * One bullet card. Date: its own <!-- bd: --> marker, else the parent's marker, else the nearest
+ * date heading, else an inline date in it, else one in the parent, else the note's mtime.
+ */
+function makeBullet(
+	path: string,
+	line: number,
+	end: number,
+	rawLine: string,
+	first: string,
+	children: string[],
+	task: Card["task"],
+	headingDate: number | null,
+	mtime: number,
+	parent?: { marker: number | null; inline: number | null },
+): Card {
+	const rawText = [first, ...children].join("\n");
+	const text = stripMarkers(rawText);
+	let date: number;
+	let dateSource: DateSource;
+	const md = markerDate(rawText) ?? parent?.marker ?? null;
+	const id = md === null && headingDate === null ? inlineDate(text) ?? parent?.inline ?? null : null;
+	if (md !== null) {
+		date = md;
+		dateSource = "marker";
+	} else if (headingDate !== null) {
+		date = headingDate;
+		dateSource = "heading";
+	} else if (id !== null) {
+		date = id;
+		dateSource = "inline";
+	} else {
+		date = mtime;
+		dateSource = "mtime";
+	}
+	const tags = extractTags(text);
+	return {
+		path,
+		line,
+		endLine: end,
+		rawLine,
+		text,
+		tags,
+		lower: text.toLowerCase(),
+		tagsLower: tags.map((t) => t.toLowerCase()),
+		kind: "bullet",
+		source: noteName(path),
+		task,
+		date,
+		dateSource,
+	};
+}
+
+/**
  * Parse every top-level list item in a markdown file into a card.
  * Nested bullets, indented lines and lazy continuation lines belong to their parent.
  */
@@ -338,55 +444,54 @@ export function parseCards(content: string, path: string, mtime: number): Card[]
 		}
 
 		let first = line.slice(lm[0].length);
-		let task: Card["task"] = null;
-		const tm = first.match(TASK_RE);
-		if (tm) {
-			task = { status: tm[1], checked: tm[1] !== " " };
-			first = first.slice(tm[0].length);
-		}
+		const task = takeTask(first);
+		if (task) first = first.slice(task.len);
 		const children = dedent(lines.slice(start + 1, end + 1));
 		// Trim trailing blank child lines.
 		while (children.length && children[children.length - 1].trim() === "") children.pop();
-		const childCount = countChildBullets(children);
-		const rawText = [first, ...children].join("\n");
-		const md = markerDate(rawText);
-		const text = stripMarkers(rawText);
+		const hd = currentHeadingDate();
+		const { header, segments } = splitChildren(children);
 
-		let date: number;
-		let dateSource: DateSource;
-		const hd = md === null ? currentHeadingDate() : null;
-		const id = md === null && hd === null ? inlineDate(text) : null;
-		if (md !== null) {
-			date = md;
-			dateSource = "marker";
-		} else if (hd !== null) {
-			date = hd;
-			dateSource = "heading";
-		} else if (id !== null) {
-			date = id;
-			dateSource = "inline";
+		if (!segments.length) {
+			cards.push(makeBullet(path, start, end, line, first, children, task?.task ?? null, hd, mtime));
 		} else {
-			date = mtime;
-			dateSource = "mtime";
+			// A top-level bullet with bullets one level down is a group: each child is its own card.
+			const headLines = children.slice(0, header);
+			while (headLines.length && headLines[headLines.length - 1].trim() === "") headLines.pop();
+			const rawHead = [first, ...headLines].join("\n");
+			const label = stripMarkers(rawHead).trim();
+			const gTags = extractTags(label);
+			const group: CardGroup = {
+				key: path + "\u0000" + start,
+				line: start,
+				rawLine: line,
+				label,
+				lower: label.toLowerCase(),
+				tags: gTags,
+				task: task?.task ?? null,
+			};
+			const parentMarker = markerDate(rawHead);
+			const parentInline = inlineDate(label);
+			for (const [a, b] of segments) {
+				const abs = start + 1 + a;
+				const cl = lines[abs];
+				const clm = cl.trimStart().match(LIST_RE);
+				let cfirst = cl.trimStart().slice(clm ? clm[0].length : 0);
+				const ct = takeTask(cfirst);
+				if (ct) cfirst = cfirst.slice(ct.len);
+				const sub = dedent(children.slice(a + 1, b + 1));
+				const card = makeBullet(path, abs, start + 1 + b, cl, cfirst, sub, ct?.task ?? null, hd, mtime, {
+					marker: parentMarker,
+					inline: parentInline,
+				});
+				// Inherit the parent's tags (own tags first).
+				const seen = new Set(card.tags.map((t) => t.toLowerCase()));
+				for (const t of gTags) if (!seen.has(t.toLowerCase())) card.tags.push(t);
+				card.tagsLower = card.tags.map((t) => t.toLowerCase());
+				card.group = group;
+				cards.push(card);
+			}
 		}
-
-		const tags = extractTags(text);
-		cards.push({
-			path,
-			line: start,
-			endLine: end,
-			rawLine: line,
-			text,
-			tags,
-			lower: text.toLowerCase(),
-			tagsLower: tags.map((t) => t.toLowerCase()),
-			kind: "bullet",
-			source: noteName(path),
-			task,
-			date,
-			dateSource,
-			...(childCount ? { children: childCount } : {}),
-		});
 		i = end + 1;
 	}
 	return cards;
@@ -516,7 +621,8 @@ function baseName(path: string): string {
 function matchTerm(c: Card, t: Term): boolean {
 	switch (t.kind) {
 		case "word":
-			return c.lower.includes(t.value);
+			// A child card also matches on its parent's text, so a hit on the parent shows the group.
+			return c.lower.includes(t.value) || (!!c.group && c.group.lower.includes(t.value));
 		case "tag":
 			return hasTag(c, t.value);
 		case "path":

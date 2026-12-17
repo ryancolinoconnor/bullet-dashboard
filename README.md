@@ -96,11 +96,15 @@ deletes existing text.
   sidebar): opens the dashboard by itself when Obsidian starts. If Obsidian already restored a
   dashboard from your last session, that one is shown instead of opening a second copy. A main
   tab opens next to the note you had open and never replaces it.
-- **Group outlines** (setting, on by default): a top-level bullet with bullets indented one
-  level under it is a group. Since the children are part of the parent's card, that card gets
-  an outline and a rail beside the indented bullets, in a colour hashed from the note path and
-  the parent bullet's line. The same parent always gets the same colour, and editing a child
-  doesn't change it. Bullets with no children get no outline.
+- **Groups** (Group outlines setting, on by default): a top-level bullet with bullets indented
+  one level under it is not a card itself. Each of those child bullets is its own full card (with
+  its own nested bullets, task tick, tags, resize grip, edit time and click-to-open), and the
+  parent is drawn as a thin outline around them, in a colour hashed from the note path and the
+  parent bullet's line, with the parent's text as a small header (click it to open the parent,
+  tick it if it's a task). Child cards inherit the parent's tags, and a search that matches the
+  parent's text shows the whole group. A group sorts where its best child sorts; inside it,
+  children keep note order. Counts count cards. Turn the setting off to show the same child
+  cards loose in the feed. Bullets with no children stay ordinary cards.
 - **Performance**: one scan when the feed first opens (files with no list items per Obsidian's
   metadata cache are skipped), a per-file cache, then only changed files are re-parsed. Tested
   with 32,000 synthetic bullets.

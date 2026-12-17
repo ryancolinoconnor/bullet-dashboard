@@ -547,32 +547,72 @@
 	padding-top: 0 !important;
 }
 
-/* Group outline: a bullet with children one level down, coloured from its parent bullet.
-   Fixed saturation/lightness with alpha so it reads on light and dark themes without shouting. */
-.bd-card.is-grouped {
-	--bd-group: hsla(var(--bd-group-hue), 62%, 55%, 0.55);
-	--bd-group-soft: hsla(var(--bd-group-hue), 62%, 55%, 0.35);
-	border-color: var(--bd-group);
-	box-shadow: inset 3px 0 0 var(--bd-group), 0 1px 1px rgba(0, 0, 0, 0.03);
+/* Group: a top-level bullet with bullets one level under it. The parent is not a card, just a
+   thin outline in a colour hashed from it, with its text as a small header; each child bullet is
+   a full card inside. Fixed saturation/lightness with alpha so it reads on light and dark themes. */
+.bd-group {
+	--bd-group: hsla(var(--bd-group-hue), 62%, 55%, 0.5);
+	--bd-group-faint: hsla(var(--bd-group-hue), 62%, 55%, 0.05);
+	grid-column: 1 / -1;
+	min-width: 0;
+	border: 1px solid var(--bd-group);
+	border-radius: calc(var(--bd-radius) + 3px);
+	background: var(--bd-group-faint);
+	padding: 4px 6px 6px;
 }
-.bd-card.is-grouped:hover {
-	border-color: hsla(var(--bd-group-hue), 62%, 55%, 0.85);
-	box-shadow: inset 3px 0 0 hsla(var(--bd-group-hue), 62%, 55%, 0.85), 0 4px 14px rgba(0, 0, 0, 0.08);
+.bd-group-head {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	padding: 1px 4px 4px;
+	font-size: var(--font-ui-smaller);
+	color: hsla(var(--bd-group-hue), 45%, 45%, 1);
+	cursor: pointer;
+	min-width: 0;
 }
-/* The indented bullets themselves: a soft rail in the group colour. */
-.bd-card.is-grouped .bd-body > ul,
-.bd-card.is-grouped .bd-body > ol {
-	border-left: 2px solid var(--bd-group-soft);
-	border-radius: 0 0 0 2px;
+.theme-dark .bd-group-head {
+	color: hsla(var(--bd-group-hue), 55%, 70%, 1);
 }
-.bd-card.is-grouped .bd-body > p + ul,
-.bd-card.is-grouped .bd-body > p + ol {
-	margin-left: 2px;
+.bd-group-head .bd-check {
+	margin: 0 !important;
+	transform: scale(0.85);
 }
-/* Task/note stripe sits inside the group outline. */
-.bd-card.is-grouped.is-task::before,
-.bd-card.is-grouped.is-note::before {
-	left: 4px;
+.bd-group-head.is-done .bd-group-label {
+	text-decoration: line-through;
+	opacity: 0.7;
+}
+.bd-group-label {
+	flex: 1;
+	min-width: 0;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+}
+.bd-group-label > * {
+	margin: 0 !important;
+	display: inline;
+}
+.bd-group-label p + p::before {
+	content: " ";
+}
+.bd-group-head:hover .bd-group-label {
+	text-decoration: underline;
+	text-decoration-color: var(--bd-group);
+}
+.bd-group-count {
+	flex: none;
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+	opacity: 0.7;
+}
+.bd-group-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+	align-items: start;
+	gap: var(--bd-gap);
 }
 
 /* Resize grip on the bottom edge: drag for height, double-click to reset. */
