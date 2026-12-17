@@ -22,6 +22,7 @@ import { appendBullet, bulletText, DailyOptions, dailyNotePath, fillTemplate, te
 import { CardSizes, MIN_SIZE_EM } from "./cardSizes";
 import { cardKey, EditStamps } from "./editStamps";
 import { buildFeed, FeedItem, feedCardCount } from "./groups";
+import { groupOutline } from "./outline";
 import { cleanLocation, startupAction, StartupLocation } from "./startup";
 import { clampLines, DEFAULT_MAX_LINES, MAX_MAX_LINES, MIN_MAX_LINES, PREVIEW_CHARS, previewChars } from "./cardLines";
 import { Card, CardGroup, filterCards, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
@@ -660,7 +661,7 @@ class BulletDashboardView extends ItemView {
 				e.preventDefault();
 				e.stopPropagation();
 				const href = a.getAttribute("data-href") ?? a.getAttribute("href") ?? "";
-				const card = a.closest(".bd-card") as HTMLElement | null;
+				const card = a.closest(".bd-card, .bd-group-tag") as HTMLElement | null;
 				const src = card?.dataset.path ?? "";
 				void this.app.workspace.openLinkText(href, src, e.ctrlKey || e.metaKey);
 			},
@@ -686,6 +687,9 @@ class BulletDashboardView extends ItemView {
 
 	async onClose() {
 		if (this.frame) cancelAnimationFrame(this.frame);
+		this.outlineRO?.disconnect();
+		this.outlineRO = null;
+		if (this.outlineFrame) cancelAnimationFrame(this.outlineFrame);
 		this.renderScope?.unload();
 		this.renderScope = null;
 	}
@@ -865,6 +869,7 @@ class BulletDashboardView extends ItemView {
 
 		const list = this.listEl;
 		list.empty();
+		this.resetOutlines(list);
 		list.toggleClass("is-compact", this.plugin.settings.compact);
 		// The clip height (and so the fade and is-clipped check) follows the Card max lines setting.
 		list.style.setProperty("--bd-max-lines", String(clampLines(this.plugin.settings.maxLines)));
@@ -929,8 +934,10 @@ class BulletDashboardView extends ItemView {
 	}
 
 	/**
-	 * A top-level bullet with child bullets: a thin outline in its hash colour, the parent's text
-	 * as a small header (tick it if it's a task, click to open it), and each child as a full card.
+	 * A top-level bullet with child bullets. Its child cards go straight into the normal grid (so
+	 * they flow like any other cards, side by side); a small tag with the parent's text (tick it if
+	 * it's a task, click to open it) is pinned to the outline, which drawOutlines() traces around
+	 * wherever those cards landed.
 	 */
 	private renderGroup(
 		list: HTMLElement,
@@ -939,14 +946,14 @@ class BulletDashboardView extends ItemView {
 		showPath: boolean,
 	) {
 		const g: CardGroup = it.group;
-		const box = list.createDiv({ cls: "bd-group" });
-		box.dataset.path = it.path;
-		box.style.setProperty("--bd-group-hue", String(it.hue));
-		const head = box.createDiv({ cls: "bd-group-head" });
+		const tag = list.createDiv({ cls: "bd-group-tag" });
+		tag.dataset.path = it.path;
+		tag.style.setProperty("--bd-group-hue", String(it.hue));
+		tag.setAttr("title", g.label);
 		if (g.task) {
-			head.addClass("is-task");
-			if (g.task.checked) head.addClass("is-done");
-			const cb = head.createEl("input", { type: "checkbox", cls: "task-list-item-checkbox bd-check" });
+			tag.addClass("is-task");
+			if (g.task.checked) tag.addClass("is-done");
+			const cb = tag.createEl("input", { type: "checkbox", cls: "task-list-item-checkbox bd-check" });
 			cb.checked = g.task.checked;
 			cb.addEventListener("click", (e) => {
 				e.stopPropagation();
@@ -954,21 +961,95 @@ class BulletDashboardView extends ItemView {
 				void this.plugin.toggleTask({ path: it.path, line: g.line, rawLine: g.rawLine });
 			});
 		}
-		const label = head.createDiv({ cls: "bd-group-label markdown-rendered" });
+		const label = tag.createDiv({ cls: "bd-group-label markdown-rendered" });
 		if (g.label) void MarkdownRenderer.render(this.app, g.label, label, it.path, scope);
 		else label.setText("…");
-		head.createSpan({ cls: "bd-group-count", text: String(it.cards.length) });
-		head.addEventListener("click", (e) => {
+		tag.createSpan({ cls: "bd-group-count", text: String(it.cards.length) });
+		tag.addEventListener("click", (e) => {
 			const t = e.target as HTMLElement;
 			if (t.closest("a, input, button")) return;
 			if (window.getSelection()?.toString()) return;
 			void this.plugin.openCard({ path: it.path, line: g.line }, e.ctrlKey || e.metaKey);
 		});
-		const inner = box.createDiv({ cls: "bd-group-cards" });
-		for (const c of it.cards) this.renderCard(inner, c, scope, showPath, true);
+		const cards = it.cards.map((c) => this.renderCard(list, c, scope, showPath, true));
+		for (const el of cards) {
+			el.style.setProperty("--bd-group-hue", String(it.hue));
+			this.outlineRO?.observe(el);
+		}
+		cards[0]?.addClass("has-group-tag");
+		this.outlineGroups.push({ hue: it.hue, cards, tag });
+		this.scheduleOutlines();
 	}
 
-	private renderCard(list: HTMLElement, c: Card, scope: Component, showPath: boolean, inGroup = false) {
+	/** Groups painted in the current list, for the outline overlay. */
+	private outlineGroups: { hue: number; cards: HTMLElement[]; tag: HTMLElement }[] = [];
+	private outlineSvg: SVGSVGElement | null = null;
+	private outlineRO: ResizeObserver | null = null;
+	private outlineFrame = 0;
+
+	private resetOutlines(list: HTMLElement) {
+		this.outlineRO?.disconnect();
+		this.outlineRO = null;
+		if (this.outlineFrame) cancelAnimationFrame(this.outlineFrame);
+		this.outlineFrame = 0;
+		this.outlineGroups = [];
+		this.outlineSvg = null;
+		if (!this.plugin.settings.groupOutlines) return;
+		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		svg.setAttribute("class", "bd-outlines");
+		svg.setAttribute("aria-hidden", "true");
+		list.prepend(svg);
+		this.outlineSvg = svg;
+		// Card heights change after markdown renders, on grip drags and "more"; the list's width
+		// changes with the pane. Any of those: redraw once, next frame.
+		this.outlineRO = new ResizeObserver(() => this.scheduleOutlines());
+		this.outlineRO.observe(list);
+	}
+
+	private scheduleOutlines() {
+		if (this.outlineFrame || !this.outlineSvg) return;
+		this.outlineFrame = requestAnimationFrame(() => {
+			this.outlineFrame = 0;
+			this.drawOutlines();
+		});
+	}
+
+	/** Measure every grouped card (one read pass), then trace each group's outline (one write pass). */
+	private drawOutlines() {
+		const svg = this.outlineSvg;
+		const list = this.listEl;
+		if (!svg || !svg.isConnected || !list.offsetWidth) return;
+		const PAD = 2; // under half of --bd-gap, so neighbouring outlines never touch
+		const shapes = this.outlineGroups.map((g) =>
+			groupOutline(
+				g.cards
+					.filter((el) => el.isConnected)
+					.map((el) => ({ left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight })),
+				PAD,
+				14,
+			),
+		);
+		const paths: SVGPathElement[] = [];
+		this.outlineGroups.forEach((g, i) => {
+			const { d, label } = shapes[i];
+			if (d) {
+				const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+				path.setAttribute("d", d);
+				path.setAttribute("class", "bd-outline");
+				path.style.setProperty("--bd-group-hue", String(g.hue));
+				paths.push(path);
+			}
+			if (label) {
+				g.tag.style.left = label.l + 10 + "px";
+				g.tag.style.top = label.t + "px";
+				g.tag.style.maxWidth = Math.max(40, label.r - label.l - 20) + "px";
+				g.tag.addClass("is-placed");
+			} else g.tag.removeClass("is-placed");
+		});
+		svg.replaceChildren(...paths);
+	}
+
+	private renderCard(list: HTMLElement, c: Card, scope: Component, showPath: boolean, inGroup = false): HTMLElement {
 		const card = list.createDiv({ cls: "bd-card" });
 		card.dataset.path = c.path;
 		if (c.task) card.addClass("is-task");
@@ -1080,6 +1161,7 @@ class BulletDashboardView extends ItemView {
 			if (window.getSelection()?.toString()) return; // let people select text
 			void this.plugin.openCard(c, e.ctrlKey || e.metaKey);
 		});
+		return card;
 	}
 
 	/** When the last grip drag ended, so its trailing click doesn't open the note. */
@@ -1242,8 +1324,8 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 			.setName("Group outlines")
 			.setDesc(
 				"Each bullet indented one level under a top-level bullet is its own card. With this on, those cards sit " +
-					"inside a thin outline in a colour picked from the parent bullet, with the parent's text as a header. " +
-					"Off: the same cards, shown loose in the feed.",
+					"side by side in the normal grid with a thin outline around them in a colour picked from the parent " +
+					"bullet, and the parent's text as a small tag. Off: the same cards, no outline.",
 			)
 			.addToggle((t) =>
 				t.setValue(s.groupOutlines).onChange(async (v) => {

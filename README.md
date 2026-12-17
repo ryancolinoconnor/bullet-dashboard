@@ -100,8 +100,10 @@ deletes existing text.
   one level under it is not a card itself. Each of those child bullets is its own full card (with
   its own nested bullets, task tick, tags, resize grip, edit time and click-to-open), and the
   parent is drawn as a thin outline around them, in a colour hashed from the note path and the
-  parent bullet's line, with the parent's text as a small header (click it to open the parent,
-  tick it if it's a task). Child cards inherit the parent's tags, and a search that matches the
+  parent bullet's line, with the parent's text as a small tag hanging from the outline's top-left
+  (click it to open the parent, tick it if it's a task). The child cards sit in the normal grid,
+  next to each other and flowing across rows like any other cards; the outline is drawn afterwards
+  around wherever they landed, so a group never takes a row of its own. Child cards inherit the parent's tags, and a search that matches the
   parent's text shows the whole group. A group sorts where its best child sorts; inside it,
   children keep note order. Counts count cards. Turn the setting off to show the same child
   cards loose in the feed. Bullets with no children stay ordinary cards.

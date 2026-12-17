@@ -547,49 +547,75 @@
 	padding-top: 0 !important;
 }
 
-/* Group: a top-level bullet with bullets one level under it. The parent is not a card, just a
-   thin outline in a colour hashed from it, with its text as a small header; each child bullet is
-   a full card inside. Fixed saturation/lightness with alpha so it reads on light and dark themes. */
-.bd-group {
-	--bd-group: hsla(var(--bd-group-hue), 62%, 55%, 0.5);
-	--bd-group-faint: hsla(var(--bd-group-hue), 62%, 55%, 0.05);
-	grid-column: 1 / -1;
-	min-width: 0;
-	border: 1px solid var(--bd-group);
-	border-radius: calc(var(--bd-radius) + 3px);
-	background: var(--bd-group-faint);
-	padding: 4px 6px 6px;
+/* Group: a top-level bullet with bullets one level under it. The parent is not a card. Its child
+   cards sit in the normal grid like any others; an SVG overlay then traces one outline around
+   wherever they landed (rows join into one shape), and a small tag with the parent's text hangs
+   from the outline's top-left. Fixed saturation/lightness with alpha so it reads on light and dark
+   themes. */
+.bd-list {
+	position: relative;
 }
-.bd-group-head {
+.bd-outlines {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	overflow: visible;
+	pointer-events: none;
+	z-index: 0;
+}
+.bd-outline {
+	fill: hsla(var(--bd-group-hue), 62%, 55%, 0.06);
+	stroke: hsla(var(--bd-group-hue), 62%, 55%, 0.55);
+	stroke-width: 1.25px;
+	stroke-linejoin: round;
+}
+.bd-card.has-group-tag {
+	padding-top: 21px;
+}
+.bd-group-tag {
+	position: absolute;
+	z-index: 2;
+	visibility: hidden;
 	display: flex;
-	align-items: baseline;
-	gap: 6px;
-	padding: 1px 4px 4px;
-	font-size: var(--font-ui-smaller);
-	color: hsla(var(--bd-group-hue), 45%, 45%, 1);
+	align-items: center;
+	gap: 5px;
+	height: 18px;
+	padding: 0 8px;
+	box-sizing: border-box;
+	border: 1.25px solid hsla(var(--bd-group-hue), 62%, 55%, 0.55);
+	border-top: none;
+	border-radius: 0 0 8px 8px;
+	background: color-mix(in srgb, hsl(var(--bd-group-hue), 62%, 55%) 14%, var(--background-primary));
+	font-size: 10.5px;
+	line-height: 1;
+	color: hsla(var(--bd-group-hue), 45%, 40%, 1);
 	cursor: pointer;
 	min-width: 0;
+	white-space: nowrap;
 }
-.theme-dark .bd-group-head {
-	color: hsla(var(--bd-group-hue), 55%, 70%, 1);
+.bd-group-tag.is-placed {
+	visibility: visible;
 }
-.bd-group-head .bd-check {
+.theme-dark .bd-group-tag {
+	color: hsla(var(--bd-group-hue), 55%, 72%, 1);
+}
+.bd-group-tag .bd-check {
 	margin: 0 !important;
-	transform: scale(0.85);
+	transform: scale(0.75);
+	flex: none;
 }
-.bd-group-head.is-done .bd-group-label {
+.bd-group-tag.is-done .bd-group-label {
 	text-decoration: line-through;
 	opacity: 0.7;
 }
 .bd-group-label {
-	flex: 1;
 	min-width: 0;
 	font-weight: 600;
 	letter-spacing: 0.01em;
 	overflow: hidden;
-	display: -webkit-box;
-	-webkit-line-clamp: 2;
-	-webkit-box-orient: vertical;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .bd-group-label > * {
 	margin: 0 !important;
@@ -598,21 +624,14 @@
 .bd-group-label p + p::before {
 	content: " ";
 }
-.bd-group-head:hover .bd-group-label {
+.bd-group-tag:hover .bd-group-label {
 	text-decoration: underline;
-	text-decoration-color: var(--bd-group);
 }
 .bd-group-count {
 	flex: none;
-	font-size: 10px;
+	font-size: 9.5px;
 	font-variant-numeric: tabular-nums;
 	opacity: 0.7;
-}
-.bd-group-cards {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-	align-items: start;
-	gap: var(--bd-gap);
 }
 
 /* Resize grip on the bottom edge: drag for height, double-click to reset. */
