@@ -5,6 +5,10 @@ Every bullet is a little card. Bullet Dashboard shows each top-level bullet in y
 searchable feed. Flip to **Tasks** to see just your tasks, and sort by **newest date** or
 **last edited**.
 
+![Cards in the normal grid, with group outlines drawn around each parent bullet's child cards](docs/group-outlines.png)
+
+*Group outlines (0.8.2): each sub-bullet is its own card, and a parent bullet's cards get one connected outline, even when they wrap onto the next row.*
+
 It only writes in two places: ticking a task checkbox on the source line, and the
 **Add a thought** box, which appends what you type to today's daily note. It never changes or
 deletes existing text.
