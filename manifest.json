@@ -1,7 +1,7 @@
 {
 	"id": "bullet-dashboard",
 	"name": "Bullet Dashboard",
-	"version": "0.8.5",
+	"version": "0.8.6",
 	"minAppVersion": "1.4.0",
 	"description": "Every bullet is a little card. A fast, searchable dashboard of the bullets, tasks and notes already in your vault, sortable by date or last edit.",
 	"author": "Ryan O'Connor",

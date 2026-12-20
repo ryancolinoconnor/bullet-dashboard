@@ -23,6 +23,7 @@ import { CardSizes, MIN_SIZE_EM } from "./cardSizes";
 import { cardKey, EditStamps } from "./editStamps";
 import { buildFeed, FeedItem, feedCardCount } from "./groups";
 import { groupOutline } from "./outline";
+import { packMasonry } from "./masonry";
 import { cleanLocation, startupAction, StartupLocation } from "./startup";
 import { clampLines, DEFAULT_MAX_LINES, MAX_MAX_LINES, MIN_MAX_LINES, PREVIEW_CHARS, previewChars } from "./cardLines";
 import { Card, CardGroup, filterCards, normExcluded, SortMode, TaskView, toggleTaskLine, withoutExcluded } from "./parser";
@@ -977,6 +978,7 @@ class BulletDashboardView extends ItemView {
 		});
 		const cards = it.cards.map((c) => this.renderCard(list, c, scope, showPath, true));
 		for (const el of cards) {
+			el.dataset.group = g.key;
 			el.style.setProperty("--bd-group-hue", String(it.hue));
 			this.outlineRO?.observe(el);
 		}
@@ -998,24 +1000,66 @@ class BulletDashboardView extends ItemView {
 		this.outlineFrame = 0;
 		this.outlineGroups = [];
 		this.outlineSvg = null;
+		// Card heights change after markdown renders, on grip drags and "more"; the list's width
+		// changes with the pane. Any of those: re-pack the masonry and redraw outlines, next frame.
+		this.outlineRO = new ResizeObserver(() => this.scheduleOutlines());
+		this.outlineRO.observe(list);
 		if (!this.plugin.settings.groupOutlines) return;
 		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 		svg.setAttribute("class", "bd-outlines");
 		svg.setAttribute("aria-hidden", "true");
 		list.prepend(svg);
 		this.outlineSvg = svg;
-		// Card heights change after markdown renders, on grip drags and "more"; the list's width
-		// changes with the pane. Any of those: redraw once, next frame.
-		this.outlineRO = new ResizeObserver(() => this.scheduleOutlines());
-		this.outlineRO.observe(list);
 	}
 
 	private scheduleOutlines() {
-		if (this.outlineFrame || !this.outlineSvg) return;
+		if (this.outlineFrame) return;
 		this.outlineFrame = requestAnimationFrame(() => {
 			this.outlineFrame = 0;
-			this.drawOutlines();
+			this.layoutMasonry();
+			if (this.outlineSvg) this.drawOutlines();
 		});
+	}
+
+	/**
+	 * Tight packing: each card goes into the currently shortest column (a group's cards stack in
+	 * one column), spanning 1px grid rows as tall as it is, so short cards don't leave empty space
+	 * under them. "Show more" / empty-state lines go full width below everything.
+	 */
+	private layoutMasonry() {
+		const list = this.listEl;
+		if (!list || !list.isConnected || !list.offsetWidth) return;
+		const cs = getComputedStyle(list);
+		const cols = cs.gridTemplateColumns.split(" ").filter(Boolean).length || 1;
+		const gap = parseFloat(cs.columnGap) || 0;
+		const kids = Array.from(list.children) as HTMLElement[];
+		const blocks: HTMLElement[][] = [];
+		let last: string | undefined;
+		for (const el of kids) {
+			if (!el.hasClass("bd-card")) continue;
+			const g = el.dataset.group;
+			if (g && g === last) blocks[blocks.length - 1].push(el);
+			else blocks.push([el]);
+			last = g;
+		}
+		const heights = blocks.map((b) => b.map((el) => el.offsetHeight));
+		const { placements, height } = packMasonry(heights, cols, gap);
+		blocks.forEach((b, i) =>
+			b.forEach((el, j) => {
+				const pl = placements[i][j];
+				el.style.gridColumn = String(pl.col);
+				el.style.gridRow = `${pl.row} / span ${pl.span}`;
+				el.addClass("is-laid");
+			}),
+		);
+		let row = height + 1;
+		for (const el of kids) {
+			if (!el.hasClass("bd-more") && !el.hasClass("bd-empty")) continue;
+			const ecs = getComputedStyle(el);
+			const span = Math.max(1, Math.ceil(el.offsetHeight + (parseFloat(ecs.marginTop) || 0) + (parseFloat(ecs.marginBottom) || 0)));
+			el.style.gridRow = `${row} / span ${span}`;
+			row += span;
+		}
 	}
 
 	/** Measure every grouped card (one read pass), then trace each group's outline (one write pass). */
@@ -1056,6 +1100,8 @@ class BulletDashboardView extends ItemView {
 	private renderCard(list: HTMLElement, c: Card, scope: Component, showPath: boolean, inGroup = false): HTMLElement {
 		const card = list.createDiv({ cls: "bd-card" });
 		card.dataset.path = c.path;
+		this.outlineRO?.observe(card);
+		this.scheduleOutlines();
 		if (c.task) card.addClass("is-task");
 		if (c.kind === "file") card.addClass("is-note");
 		if (c.task?.checked) card.addClass("is-done");
