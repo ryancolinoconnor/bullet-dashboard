@@ -192,7 +192,7 @@ describe("voice memos (Murlivo)", () => {
 		"",
 	].join("\n");
 	const TEXT =
-		"I had a dream that I was walking a ridge hike and a woman that was walking with her partner.\n\n" +
+		"I had a dream that I was walking a ridge hike and a woman that was walking with her partner.\n" +
 		"Then we were in Japan and we had to rush for the airplane.";
 
 	it("spots audio lines", () => {
@@ -245,7 +245,7 @@ describe("voice memos (Murlivo)", () => {
 			"Its second paragraph.",
 		].join("\n");
 		const cards = parseByMode("bullets", md, "Inbox/2026-12-20.md", MTIME, CTIME);
-		expect(cards.map((c) => c.text)).toEqual(["First memo words and more.", "Second memo.\n\nIts second paragraph."]);
+		expect(cards.map((c) => c.text)).toEqual(["First memo words and more.", "Second memo.\nIts second paragraph."]);
 		expect(cards[0].date).toBe(new Date(2026, 11, 20).getTime());
 	});
 
@@ -253,6 +253,13 @@ describe("voice memos (Murlivo)", () => {
 		const md = "# Ideas\n- one\n- two\n";
 		expect(parseByMode("bullets", md, "a.md", MTIME, CTIME).map((c) => c.text)).toEqual(["one", "two"]);
 		expect(isVoiceMemo(md.split("\n"))).toBe(false);
+	});
+
+	it("blank lines are cleared from memo cards, but kept inside code fences", () => {
+		const md = "---\naudio: a.ogg\n---\n\none\n\n\n  \ntwo\n\n```\nx\n\ny\n```\n";
+		for (const mode of ["bullets", "paragraphs", "file"] as const) {
+			expect(parseByMode(mode, md, "Voice/a.md", MTIME, CTIME).map((c) => c.text)).toEqual(["one\ntwo\n```\nx\n\ny\n```"]);
+		}
 	});
 
 	it("plain paragraph notes without audio still give nothing in bullets mode", () => {

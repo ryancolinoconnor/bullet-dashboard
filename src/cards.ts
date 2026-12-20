@@ -218,6 +218,28 @@ export function isEchoTitle(heading: string, text: string): boolean {
  * transcript's paragraphs stay together in one card. Date: frontmatter created, else heading
  * date, else file mtime.
  */
+/** Drop blank lines (outside fenced code) so a transcript reads as one tight block. */
+export function dropBlankLines(text: string): string {
+	let inFence = false;
+	let fenceChar = "";
+	return text
+		.split("\n")
+		.filter((l) => {
+			const f = l.match(FENCE_RE);
+			if (inFence) {
+				if (f && f[1][0] === fenceChar && l.trim() === f[1]) inFence = false;
+				return true;
+			}
+			if (f) {
+				inFence = true;
+				fenceChar = f[1][0];
+				return true;
+			}
+			return l.trim() !== "";
+		})
+		.join("\n");
+}
+
 export function parseVoiceMemo(content: string, path: string, mtime: number): Card[] {
 	const lines = content.replace(/\r\n?/g, "\n").split("\n");
 	const fm = parseFrontmatter(lines);
@@ -233,7 +255,7 @@ export function parseVoiceMemo(content: string, path: string, mtime: number): Ca
 	const flush = () => {
 		if (start < 0) return;
 		const raw = lines.slice(start, end + 1).join("\n");
-		const text = stripMarkers(raw).replace(/\n{3,}/g, "\n\n").trim();
+		const text = dropBlankLines(stripMarkers(raw)).trim();
 		if (text) {
 			const md = markerDate(raw);
 			const [date, dateSource]: [number, DateSource] =
@@ -335,7 +357,8 @@ export function parseFileCard(content: string, path: string, mtime: number, ctim
 	};
 	while (start < lines.length && skippable(start)) start++;
 	const body = memo ? lines.slice(start).filter((l) => !isAudioLine(l)) : lines.slice(start);
-	const text = stripMarkers(body.join("\n")).trim();
+	const stripped = stripMarkers(body.join("\n"));
+	const text = (memo ? dropBlankLines(stripped) : stripped).trim();
 	if (!text && !fm.tags.length) return [];
 	let date: number;
 	let dateSource: DateSource;
