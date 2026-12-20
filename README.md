@@ -67,6 +67,11 @@ deletes existing text.
   Each card has a badge: the rule's label, else the folder name (whole-note mode), else the note
   name. Click a badge, or type `source:label`, to filter to it; `-source:label` hides it.
   Example for voice memos: folder `Voice memos`, mode *Whole note*, label `Voice memo`.
+- **Voice memos** (e.g. Murlivo): a note with an audio link or embed (`[Audio](….ogg)`,
+  `![[….m4a]]`) or an `audio:` frontmatter key is read as a voice memo in every mode. Its card is
+  just the spoken text: the frontmatter, the auto title (the "# First words…" heading) and the
+  audio line are left out, and the transcript's paragraphs stay in one card. It's dated by
+  frontmatter `created`. A note holding several recordings gives one card per recording.
 - **Current note only**: the file button next to search (or the command) limits the feed to
   the note you have open, and follows you as you switch notes.
 - **Date** (Newest sort): a `<!-- bd:YYYY-MM-DDTHH:mm -->` marker if present (hidden on the

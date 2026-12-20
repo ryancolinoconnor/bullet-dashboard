@@ -109,7 +109,11 @@ export default class BulletDashboardPlugin extends Plugin {
 				const meta = this.app.metadataCache.getFileCache(f);
 				// No metadata yet: read it to be safe. Otherwise skip files with no list items at all.
 				if (!meta) return true;
-				return !!meta.listItems?.length;
+				if (meta.listItems?.length) return true;
+				// Voice memos (Murlivo): no bullets, but their transcript becomes a card.
+				if (meta.frontmatter && "audio" in meta.frontmatter) return true;
+				const audio = /\.(?:ogg|oga|opus|m4a|mp3|wav|webm|flac|aac|3gp|amr)$/i;
+				return [...(meta.links ?? []), ...(meta.embeds ?? [])].some((l) => audio.test(l.link.split(/[|#]/)[0]));
 			},
 			read: (f) => this.app.vault.cachedRead(f),
 			parse: (content, f) => {
@@ -1413,6 +1417,7 @@ class BulletDashboardSettingTab extends PluginSettingTab {
 				"How notes become cards, per folder. The most specific folder wins; an empty folder means the whole vault. " +
 					"Bullets: each top-level bullet is a card. Paragraphs: each blank-line-separated block is a card. " +
 					"Whole note: each note is one card (dated by frontmatter created/date, else when the file was created). " +
+					"Voice memos (a note with an audio link, e.g. from Murlivo) show just the spoken text in every mode, without the title or audio link. " +
 					"Notes no rule covers are left out. The label is the badge on each card; search it with source:label.",
 			)
 			.setHeading();

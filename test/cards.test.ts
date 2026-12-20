@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	badgeFor,
+	isAudioLine,
+	isVoiceMemo,
 	CardRule,
 	parseByMode,
 	parseDateValue,
@@ -166,5 +168,94 @@ describe("source: search", () => {
 		expect(filterCards(all, { query: "src:d milk", tags: [] }).map((c) => c.text)).toEqual(["milk run"]);
 		// File cards match on their title too.
 		expect(filterCards(all, { query: "m1", tags: [] })).toHaveLength(1);
+	});
+});
+
+describe("voice memos (Murlivo)", () => {
+	const MEMO = [
+		"---",
+		"id: 4441a0ee-88dd-40b2-b86d-89ee75d9fe78",
+		"created: 2026-12-20T08:10:34-05:00",
+		"duration: 0:19",
+		"language: en",
+		"source: watch",
+		'audio: "081034 I had a dream that I was walking a.ogg"',
+		"---",
+		"",
+		"# I had a dream that I was walking a…",
+		"",
+		"[Audio](<audio/081034 I had a dream that I was walking a.ogg>)",
+		"",
+		"I had a dream that I was walking a ridge hike and a woman that was walking with her partner.",
+		"",
+		"Then we were in Japan and we had to rush for the airplane.",
+		"",
+	].join("\n");
+	const TEXT =
+		"I had a dream that I was walking a ridge hike and a woman that was walking with her partner.\n\n" +
+		"Then we were in Japan and we had to rush for the airplane.";
+
+	it("spots audio lines", () => {
+		expect(isAudioLine("[Audio](<audio/081034 I had a.ogg>)")).toBe(true);
+		expect(isAudioLine("[Audio](audio/081034%20I%20had.m4a)")).toBe(true);
+		expect(isAudioLine("![[081034 I had a.ogg]]")).toBe(true);
+		expect(isAudioLine("- [[rec.mp3|Audio]]")).toBe(true);
+		expect(isAudioLine('<audio controls src="a.ogg"></audio>')).toBe(true);
+		expect(isAudioLine("[notes](notes.md)")).toBe(false);
+		expect(isAudioLine("listen to [this](a.ogg) later")).toBe(false);
+	});
+
+	it("bullets mode: one card with just the transcript, dated from frontmatter", () => {
+		const cards = parseByMode("bullets", MEMO, "Voice/081034.md", MTIME, CTIME);
+		expect(cards).toHaveLength(1);
+		expect(cards[0].text).toBe(TEXT);
+		expect(cards[0].kind).toBe("paragraph");
+		expect(cards[0].date).toBe(Date.UTC(2026, 11, 20, 13, 10, 34));
+		expect(cards[0].dateSource).toBe("frontmatter");
+		expect(cards[0].line).toBe(13);
+	});
+
+	it("paragraphs mode: same single transcript card (paragraphs stay together)", () => {
+		const cards = parseByMode("paragraphs", MEMO, "Voice/081034.md", MTIME, CTIME);
+		expect(cards.map((c) => c.text)).toEqual([TEXT]);
+	});
+
+	it("whole-note mode drops the auto title and audio link", () => {
+		const [c] = parseByMode("file", MEMO, "Voice/081034.md", MTIME, CTIME);
+		expect(c.text).toBe(TEXT);
+		expect(c.line).toBe(13);
+	});
+
+	it("whole-note mode keeps a real heading", () => {
+		const md = "---\naudio: a.ogg\n---\n# Groceries\n[Audio](a.ogg)\nmilk and eggs\n";
+		const [c] = parseByMode("file", md, "Voice/a.md", MTIME, CTIME);
+		expect(c.text).toBe("# Groceries\nmilk and eggs");
+	});
+
+	it("a day note with several recordings gives one card each", () => {
+		const md = [
+			"# 2026-12-20",
+			"## 08:10 First memo words",
+			"![[0810.ogg]]",
+			"First memo words and more.",
+			"## 09:00 Second",
+			"![[0900.ogg]]",
+			"Second memo.",
+			"",
+			"Its second paragraph.",
+		].join("\n");
+		const cards = parseByMode("bullets", md, "Inbox/2026-12-20.md", MTIME, CTIME);
+		expect(cards.map((c) => c.text)).toEqual(["First memo words and more.", "Second memo.\n\nIts second paragraph."]);
+		expect(cards[0].date).toBe(new Date(2026, 11, 20).getTime());
+	});
+
+	it("notes with bullets and no audio are unchanged", () => {
+		const md = "# Ideas\n- one\n- two\n";
+		expect(parseByMode("bullets", md, "a.md", MTIME, CTIME).map((c) => c.text)).toEqual(["one", "two"]);
+		expect(isVoiceMemo(md.split("\n"))).toBe(false);
+	});
+
+	it("plain paragraph notes without audio still give nothing in bullets mode", () => {
+		expect(parseByMode("bullets", "just text\n\nmore text\n", "a.md", MTIME, CTIME)).toEqual([]);
 	});
 });

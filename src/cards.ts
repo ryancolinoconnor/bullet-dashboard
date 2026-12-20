@@ -68,6 +68,8 @@ export interface Frontmatter {
 	/** Epoch ms from `created` (preferred) or `date`, or null. */
 	created: number | null;
 	title: string | null;
+	/** True when the frontmatter has an `audio` key (voice-memo apps such as Murlivo write one). */
+	audio: boolean;
 }
 
 function unquote(v: string): string {
@@ -104,7 +106,7 @@ function splitTagValue(v: string): string[] {
 
 /** Minimal YAML frontmatter reader: tags/tag (inline, list, or block), created/date, title. */
 export function parseFrontmatter(lines: string[]): Frontmatter {
-	const fm: Frontmatter = { bodyStart: 0, tags: [], created: null, title: null };
+	const fm: Frontmatter = { bodyStart: 0, tags: [], created: null, title: null, audio: false };
 	if (lines[0]?.trim() !== "---") return fm;
 	let close = -1;
 	for (let i = 1; i < lines.length; i++) {
@@ -137,6 +139,8 @@ export function parseFrontmatter(lines: string[]): Frontmatter {
 			date = parseDateValue(val);
 		} else if (key === "title" && val.trim()) {
 			fm.title = unquote(val);
+		} else if (key === "audio") {
+			fm.audio = true;
 		}
 	}
 	fm.created = created ?? date;
@@ -164,6 +168,152 @@ function dedupeTags(tags: string[]): string[] {
 	});
 }
 
+// ---------------------------------------------------------------- voice memos
+
+const AUDIO_EXT = "(?:ogg|oga|opus|m4a|mp3|wav|webm|flac|aac|3gp|amr)";
+const AUDIO_LINK_RE = new RegExp(
+	"^\\s*(?:[-*+]\\s+)?(?:" +
+		// [Audio](file.ogg), [Audio](<file name.ogg>), ![](file.ogg)
+		"!?\\[[^\\]]*\\]\\(\\s*<?[^)]*?\\." + AUDIO_EXT + "(?:[?#][^)>]*)?>?\\s*(?:\"[^\"]*\")?\\s*\\)" +
+		// ![[file.ogg]], [[file.ogg|Audio]]
+		"|!?\\[\\[[^\\]|]*\\." + AUDIO_EXT + "(?:[|#][^\\]]*)?\\]\\]" +
+		// <audio src=...> ... </audio>
+		"|<audio\\b[^>]*>(?:.*</audio>)?" +
+		")\\s*$",
+	"i",
+);
+
+/** A line that is only a link to, or embed of, an audio file (Murlivo's "Audio" line). */
+export function isAudioLine(line: string): boolean {
+	return AUDIO_LINK_RE.test(line);
+}
+
+/**
+ * A voice-memo note: frontmatter has an `audio` key, or the body has an audio-only line.
+ * Murlivo writes frontmatter, a "# First words…" title, an [Audio](….ogg) link, then the transcript.
+ */
+export function isVoiceMemo(lines: string[], fm: Frontmatter = parseFrontmatter(lines)): boolean {
+	if (fm.audio) return true;
+	for (let i = fm.bodyStart; i < lines.length; i++) if (isAudioLine(lines[i])) return true;
+	return false;
+}
+
+function normWords(s: string): string {
+	return s
+		.toLowerCase()
+		.replace(/(?:\.\.\.|…)\s*$/, "")
+		.replace(/[^\p{L}\p{N}]+/gu, " ")
+		.trim();
+}
+
+/** The heading is just the first words of the text that follows it (a Murlivo-style auto title). */
+export function isEchoTitle(heading: string, text: string): boolean {
+	const h = normWords(heading);
+	return h.length > 0 && normWords(text).startsWith(h);
+}
+
+/**
+ * Voice-memo notes: one card per recording with just the spoken text. Headings and audio lines
+ * are dropped and split recordings (a note holding several memos gets one card each); the
+ * transcript's paragraphs stay together in one card. Date: frontmatter created, else heading
+ * date, else file mtime.
+ */
+export function parseVoiceMemo(content: string, path: string, mtime: number): Card[] {
+	const lines = content.replace(/\r\n?/g, "\n").split("\n");
+	const fm = parseFrontmatter(lines);
+	const out: Card[] = [];
+	const headingDates: (number | null)[] = [];
+	let headingDateNow: number | null = null;
+	let start = -1;
+	let end = -1;
+	let inFence = false;
+	let fenceChar = "";
+	let recordings = 0;
+
+	const flush = () => {
+		if (start < 0) return;
+		const raw = lines.slice(start, end + 1).join("\n");
+		const text = stripMarkers(raw).replace(/\n{3,}/g, "\n\n").trim();
+		if (text) {
+			const md = markerDate(raw);
+			const [date, dateSource]: [number, DateSource] =
+				md !== null
+					? [md, "marker"]
+					: headingDateNow !== null && recordings > 0
+						? [headingDateNow, "heading"]
+						: fm.created !== null
+							? [fm.created, "frontmatter"]
+							: headingDateNow !== null
+								? [headingDateNow, "heading"]
+								: [mtime, "mtime"];
+			out.push(
+				finish({
+					path,
+					line: start,
+					endLine: end,
+					rawLine: lines[start],
+					text,
+					tags: dedupeTags([...fm.tags, ...extractTags(text)]),
+					task: null,
+					date,
+					dateSource,
+					kind: "paragraph",
+				}),
+			);
+			recordings++;
+		}
+		start = -1;
+		end = -1;
+	};
+
+	for (let i = fm.bodyStart; i < lines.length; i++) {
+		const l = lines[i];
+		if (inFence) {
+			const f = l.match(FENCE_RE);
+			if (f && f[1][0] === fenceChar && l.trim() === f[1]) inFence = false;
+			end = i;
+			continue;
+		}
+		const f = l.match(FENCE_RE);
+		if (f) {
+			inFence = true;
+			fenceChar = f[1][0];
+			if (start < 0) start = i;
+			end = i;
+			continue;
+		}
+		const h = l.match(HEADING_RE);
+		if (h) {
+			flush();
+			headingDates.length = h[1].length;
+			headingDates[h[1].length - 1] = headingDate(h[2]);
+			headingDateNow = null;
+			for (let k = headingDates.length - 1; k >= 0; k--) {
+				if (headingDates[k] != null) {
+					headingDateNow = headingDates[k] as number;
+					break;
+				}
+			}
+			continue;
+		}
+		if (isAudioLine(l)) {
+			// The audio link sits between a recording's title and its text: it ends the previous
+			// recording only when text came after it.
+			if (start >= 0) flush();
+			continue;
+		}
+		if (/^\s*(---+|\*\*\*+|___+)\s*$/.test(l)) {
+			flush();
+			continue;
+		}
+		if (l.trim() === "") continue;
+		if (start < 0) start = i;
+		end = i;
+	}
+	flush();
+	return out;
+}
+
 // ---------------------------------------------------------------- file mode
 
 /** The whole note is one card. Date: frontmatter created/date, else file ctime. */
@@ -171,8 +321,21 @@ export function parseFileCard(content: string, path: string, mtime: number, ctim
 	const lines = content.replace(/\r\n?/g, "\n").split("\n");
 	const fm = parseFrontmatter(lines);
 	let start = fm.bodyStart;
-	while (start < lines.length && lines[start].trim() === "") start++;
-	const text = stripMarkers(lines.slice(start).join("\n")).trim();
+	const memo = isVoiceMemo(lines, fm);
+	// Voice memos: skip the leading blank, audio and auto-title lines so the card is just the text.
+	const skippable = (i: number): boolean => {
+		const l = lines[i];
+		if (l.trim() === "") return true;
+		if (!memo) return false;
+		if (isAudioLine(l)) return true;
+		const h = l.match(HEADING_RE);
+		if (!h) return false;
+		const rest = lines.slice(i + 1).filter((x) => x.trim() && !isAudioLine(x) && !HEADING_RE.test(x)).join(" ");
+		return isEchoTitle(h[2], rest);
+	};
+	while (start < lines.length && skippable(start)) start++;
+	const body = memo ? lines.slice(start).filter((l) => !isAudioLine(l)) : lines.slice(start);
+	const text = stripMarkers(body.join("\n")).trim();
 	if (!text && !fm.tags.length) return [];
 	let date: number;
 	let dateSource: DateSource;
@@ -297,8 +460,15 @@ export function parseByMode(
 	ctime: number,
 ): Card[] {
 	if (mode === "file") return parseFileCard(content, path, mtime, ctime);
-	if (mode === "paragraphs") return parseParagraphs(content, path, mtime);
-	return parseCards(content, path, mtime);
+	if (mode === "paragraphs") {
+		const lines = content.replace(/\r\n?/g, "\n").split("\n");
+		if (isVoiceMemo(lines)) return parseVoiceMemo(content, path, mtime);
+		return parseParagraphs(content, path, mtime);
+	}
+	const cards = parseCards(content, path, mtime);
+	// A voice memo is plain text with no bullets: show its transcript instead of nothing.
+	if (!cards.length && isVoiceMemo(content.replace(/\r\n?/g, "\n").split("\n"))) return parseVoiceMemo(content, path, mtime);
+	return cards;
 }
 
 export const MODE_KIND: Record<CardMode, CardKind> = { bullets: "bullet", paragraphs: "paragraph", file: "file" };
