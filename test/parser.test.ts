@@ -261,4 +261,8 @@ describe("search query", () => {
 	it("empty query returns the same array (no copy)", () => {
 		expect(filterCards(all, { query: "  ", tags: [] })).toBe(all);
 	});
+	it("skips empty bullets", () => {
+		const md = "- one\n-\n- \n- [ ] \n- two\n- group\n  - kid\n  -\n";
+		expect(parseCards(md, "a.md", 0).map((c) => c.text)).toEqual(["one", "two", "kid"]);
+	});
 });

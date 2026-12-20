@@ -453,7 +453,9 @@ export function parseCards(content: string, path: string, mtime: number): Card[]
 		const { header, segments } = splitChildren(children);
 
 		if (!segments.length) {
-			cards.push(makeBullet(path, start, end, line, first, children, task?.task ?? null, hd, mtime));
+			const card = makeBullet(path, start, end, line, first, children, task?.task ?? null, hd, mtime);
+			// Empty bullets ("-" or "- [ ]" with nothing after) are not cards.
+			if (card.text.trim()) cards.push(card);
 		} else {
 			// A top-level bullet with bullets one level down is a group: each child is its own card.
 			const headLines = children.slice(0, header);
@@ -484,6 +486,7 @@ export function parseCards(content: string, path: string, mtime: number): Card[]
 					marker: parentMarker,
 					inline: parentInline,
 				});
+				if (!card.text.trim()) continue;
 				// Inherit the parent's tags (own tags first).
 				const seen = new Set(card.tags.map((t) => t.toLowerCase()));
 				for (const t of gTags) if (!seen.has(t.toLowerCase())) card.tags.push(t);
